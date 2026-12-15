@@ -72,8 +72,8 @@ Dependency direction (never reversed): `core` ← `sdk`, `mcp`, `api`, `app`. No
 
 | | Address |
 |---|---|
-| Escrow the API and the site point at (`scripts/ops/cutover-site.sh` swaps this row) <!-- cutover:current --> | `0x7018bD7065b7aca10eeCbef1d09e119EdD3DC36b` (block 137736816). Today this is **v2**, domain version `"2"`; after the v2.1 cutover it is the new v2.1 escrow, domain version `"2.1"` |
-| SealCoveEscrow v2.1 | not deployed (implemented and tested on branch `escrow-v2.1`, **unaudited**; needs a redeploy and a new address, see [`UPGRADE-v2.1.md`](UPGRADE-v2.1.md)) |
+| Escrow the API and the site point at (`scripts/ops/cutover-site.sh` swaps this row) <!-- cutover:current --> | `0x54B0707dFe33F398874190Cd4A69E159b714BEA1` (block 138421107). Today this is **v2**, domain version `"2"`; after the v2.1 cutover it is the new v2.1 escrow, domain version `"2.1"` |
+| SealCoveEscrow v2.1 | live at `0x54B0707dFe33F398874190Cd4A69E159b714BEA1` (block 138421107, tag `escrow-v2.1-live`), **unaudited**; replaced v2, see [`UPGRADE-v2.1.md`](UPGRADE-v2.1.md) |
 | USDG (Global Dollar, 6 decimals) | `0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168` |
 | Owner and arbiter (v2, same wallet, owner immutable) | `0xA6C3B189987529Ca52272a4C1a76aF19319E3022` |
 | Owner (v2.1) | a dedicated hardware or cold wallet the operator controls: not the arbiter, not a server key, not required to be a multisig (a multisig is an optional later step via two-step `transferOwnership`); address supplied at deploy time (`ESCROW_OWNER`) |

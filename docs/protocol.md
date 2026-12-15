@@ -2,7 +2,7 @@
 
 This file is the single source of truth shared by `contracts/`, `packages/core`, `api/`, `app/`, `packages/sdk`, `packages/mcp` and the public docs in `site/docs/`. If code and this file disagree, fix the code or update this file in the same change.
 
-**Deployment status.** Mainnet runs escrow **v2** at `0x7018bD7065b7aca10eeCbef1d09e119EdD3DC36b` (source: git tag `escrow-v2-live`). **v2.1 is implemented and tested on branch `escrow-v2.1`, is unaudited and is not deployed.** It is a new contract: it needs a redeploy and a new address, and the API, app, SDK and MCP on this branch cannot talk to the v2 contract (different EIP-712 domain version and different `*WithSig` signatures). Cutover steps: [`UPGRADE-v2.1.md`](UPGRADE-v2.1.md). Everything below describes v2.1 unless it says "v2 (live)".
+**Deployment status.** Mainnet runs escrow **v2.1** at `0x54B0707dFe33F398874190Cd4A69E159b714BEA1` (block 138421107, source: git tag `escrow-v2.1-live`), **unaudited**. It replaced escrow **v2** (`0x7018bD7065b7aca10eeCbef1d09e119EdD3DC36b`, tag `escrow-v2-live`), which is retired; the two have different EIP-712 domain versions and different `*WithSig` signatures. Cutover record: [`UPGRADE-v2.1.md`](UPGRADE-v2.1.md). Everything below describes v2.1 unless it says "v2".
 
 What v2 adds over v1: (1) the requester is no longer the only judge — a **review window**, a **dispute** and a **human arbiter**; (2) **hybrid post-quantum key encapsulation** for sealing (X-Wing: ML-KEM-768 + X25519; the keys are still derived from a classical wallet signature, see §1.1); (3) **ERC-8004 reputation** written per paid milestone; (4) **verifier-backed auto-release**; (5) public **proof** and **metrics**.
 

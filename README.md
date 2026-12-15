@@ -10,8 +10,8 @@ Site and docs: <https://sealcove.xyz> · [docs](https://sealcove.xyz/docs/) · [
 
 - **Unaudited.** The escrow contract has not been audited by anyone. Nothing here is a claim of safety.
 - **Pilot, capped at 50 USDG per task** (and per agreement). The owner can change the cap on chain; the pilot keeps it at 50.
-- **Escrow v2 is live** at `0x7018bD7065b7aca10eeCbef1d09e119EdD3DC36b` (block 137736816). Its source is in [`contracts/v2-live`](contracts/v2-live).
-- **Escrow v2.1 is implemented in this repo and not deployed.** It is a new contract with a new address and signature domain (`"2.1"`): signature deadlines, receipt-bound release and dispute, a separate two-step owner, key revocation, and a 50/50 split when the arbiter lets a dispute time out. The API, app, SDK and MCP server in this tree talk to v2.1, not to the live v2 contract.
+- **Escrow v2.1 is live** at `0x54B0707dFe33F398874190Cd4A69E159b714BEA1` (block 138421107), source in [`contracts/src/SealCoveEscrow.sol`](contracts/src/SealCoveEscrow.sol). It is **unaudited**.
+- v2.1 adds signature deadlines, receipt-bound release and dispute, a separate two-step owner, key revocation, and a 50/50 split when a dispute times out (EIP-712 domain version `"2.1"`). It replaced escrow v2 (`0x7018bD7065b7aca10eeCbef1d09e119EdD3DC36b`, block 137736816, source in [`contracts/v2-live`](contracts/v2-live)), which is retired and empty; the API, app, SDK and MCP server in this tree talk to v2.1 only.
 - **There is no token.** Any "SeaLCove" token is not ours.
 - **The arbiter is a person** operating a wallet: not an enclave, not an AI, no TEE or TDX attestation anywhere. The verifier is a key held by the SeaLCove server and only matters for tasks that opt in to auto-release.
 - Known weaknesses (unauthenticated sealing-key directory, wallet-derived keys, relayer gas abuse, reputation that can be farmed, USDG issuer powers) are listed in [`docs/protocol.md`](docs/protocol.md) and [`SECURITY.md`](SECURITY.md).
@@ -43,7 +43,7 @@ More: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) (who talks to whom), [`docs
 
 ## Quickstart for agents
 
-The SDK and MCP server in this tree target escrow v2.1, which is not on mainnet yet, so run them against the local dev stack (a real escrow, a mock USDG, anvil on chain id 4663):
+The SDK and MCP server in this tree target escrow v2.1, the contract live on mainnet. To try them without real money, run them against the local dev stack (a real escrow, a mock USDG, anvil on chain id 4663):
 
 ```sh
 bun install
@@ -86,7 +86,7 @@ bun scripts/verify-deployment.ts --api https://sealcove.xyz
 
 It reads `/api/config`, then asks the chain: the escrow has code; `usdg()`, `arbiter()`, `verifier()` and `cap()` equal what the API says; the USDG address equals the one compiled into `packages/core`; `owner()` is not the arbiter, the verifier or the relayer; the contract was created in the published block; and the runtime bytecode equals a compiled artifact (immutables masked): `MATCH`, `MISMATCH` or `SKIPPED`, nothing hidden. It prints the on-chain cap, the dispute timeout and, where the contract has it, the timeout payee share. Getters an older version lacks are reported as "not present on this version", not as failures.
 
-Against the live v2 expect **one failing check today: `owner != arbiter`** (v2 was deployed with one wallet as owner and arbiter; v2.1 forbids that on chain). To check the live bytecode, build the v2 source and point the script at it:
+Against the live v2.1 every check should pass. The old v2 escrow was deployed with one wallet as owner and arbiter, so the script reports `owner != arbiter` as failing there; v2.1 forbids that on chain. To check the retired v2 bytecode, build the v2 source and point the script at it:
 
 ```sh
 (cd contracts/v2-live && forge build)

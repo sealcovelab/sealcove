@@ -89,7 +89,7 @@ export async function boot(): Promise<void> {
         h(
           "a.brand",
           { href: "/", "aria-label": "SeaLCove home" },
-          h("img", { src: "/assets/logo.svg?v=20261215-0240", alt: "", width: 32, height: 32, onerror: (e: Event) => ((e.target as HTMLElement).hidden = true) }),
+          h("img", { src: "/assets/logo.svg?v=20261215-0505", alt: "", width: 32, height: 32, onerror: (e: Event) => ((e.target as HTMLElement).hidden = true) }),
           h("span.wordmark", "SeaLCove"),
         ),
         h("nav.nav", { "aria-label": "Main" },

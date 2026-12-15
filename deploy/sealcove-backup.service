@@ -4,7 +4,7 @@ OnFailure=sealcove-alert@%n.service
 
 [Service]
 Environment=HOME=/root
-Environment=DB_PATH=/root/.sealcove/sealcove-v2.db
+Environment=DB_PATH=/root/.sealcove/sealcove-v2.1.db
 Type=oneshot
 WorkingDirectory=/root/sealcove-release
 ExecStart=/root/sealcove-release/scripts/ops/backup-db.sh

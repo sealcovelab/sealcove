@@ -14,7 +14,7 @@ This is a small project: expect an acknowledgement within a few days and a fix o
 
 In scope:
 
-- `contracts/src/SealCoveEscrow.sol` (v2.1, in this repo) and the deployed v2 escrow (`contracts/v2-live`, `0x7018bD7065b7aca10eeCbef1d09e119EdD3DC36b` on Robinhood Chain, chain id 4663): loss, lock-up or misdirection of escrowed USDG, signature replay, access-control bypass.
+- `contracts/src/SealCoveEscrow.sol` (v2.1, deployed at `0x54B0707dFe33F398874190Cd4A69E159b714BEA1` on Robinhood Chain, chain id 4663) and the retired v2 escrow (`contracts/v2-live`, `0x7018bD7065b7aca10eeCbef1d09e119EdD3DC36b`): loss, lock-up or misdirection of escrowed USDG, signature replay, access-control bypass.
 - `packages/core`: sealing and commitment cryptography, typed-data builders, x402 offer checks.
 - `api/`, `app/`, `packages/sdk`, `packages/mcp`, `site/`: authentication, relay abuse, injection, path traversal, anything that makes a client sign something other than what it shows, anything that reveals a sealed brief or delivery.
 

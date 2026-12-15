@@ -1,7 +1,7 @@
 // SeaLCove site: mobile nav, header state, scroll reveal, docs TOC spy, copy buttons.
 //
-// CACHE BUSTING: every page loads its assets as `/assets/<file>?v=20261215-0240` and the docs search fetches
-// `/assets/topics.json?v=20261215-0240` (and the stylesheets use the same token in their url()s). The static layer caches
+// CACHE BUSTING: every page loads its assets as `/assets/<file>?v=20261215-0505` and the docs search fetches
+// `/assets/topics.json?v=20261215-0505` (and the stylesheets use the same token in their url()s). The static layer caches
 // /assets/ and a CDN in front of it may keep a file well after a release, so when ANY file under site/assets changes you
 // MUST bump that one token everywhere:
 //   grep -rl '2026-12-14b' site app/index.html app/src | xargs sed -i 's/2026-12-14b/<new token>/g'
@@ -271,7 +271,7 @@ if (docs) {
     if (!entries) {
       results.textContent = 'Loading topics…';
       try {
-        const response = await fetch('/assets/topics.json?v=20261215-0240');
+        const response = await fetch('/assets/topics.json?v=20261215-0505');
         if (!response.ok) throw Error();
         entries = await response.json();
       } catch { results.textContent = 'Search unavailable. Close and reopen to retry.'; return; }
