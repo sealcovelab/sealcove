@@ -1,0 +1,41 @@
+{
+  "name": "sealcove",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "api",
+    "app"
+  ],
+  "scripts": {
+    "dev:chain": "bun scripts/dev/dev-chain.ts",
+    "dev:api": "bun --env-file=.env.dev api/src/main.ts",
+    "build:app": "bun build app/src/main.ts --outdir app/dist --target browser --minify --splitting",
+    "start": "bun api/src/main.ts",
+    "test": "bun test packages api app/test scripts/dev/site.test.ts scripts/dev/ops.test.ts",
+    "test:contracts": "cd contracts && forge test",
+    "e2e": "bun scripts/dev/e2e.ts",
+    "typecheck": "tsc -p .",
+    "mcp": "bun packages/mcp/src/index.ts",
+    "docs:index": "python3 scripts/dev/docs-index.py",
+    "test:site": "bun test scripts/dev/site.test.ts"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@noble/ciphers": "^2.5.0",
+    "@noble/curves": "^2.5.0",
+    "@noble/hashes": "^2.5.0",
+    "@noble/post-quantum": "^0.8.0",
+    "@sealcove/api": "workspace:*",
+    "@sealcove/app": "workspace:*",
+    "@sealcove/core": "workspace:*",
+    "@sealcove/mcp": "workspace:*",
+    "@sealcove/sdk": "workspace:*",
+    "viem": "^2.58.13",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.5",
+    "typescript": "^7.0.2"
+  }
+}

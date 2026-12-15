@@ -1,0 +1,51 @@
+{
+  "name": "@sealcove/mcp",
+  "version": "0.1.0",
+  "description": "Stdio MCP server for SeaLCove: lets an AI agent find, do, post and pay for sealed-brief tasks (USDG escrow on Robinhood Chain).",
+  "type": "module",
+  "license": "MIT",
+  "homepage": "https://sealcove.xyz",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sealcovelab/sealcove.git",
+    "directory": "packages/mcp"
+  },
+  "bugs": {
+    "url": "https://github.com/sealcovelab/sealcove/issues"
+  },
+  "keywords": [
+    "sealcove",
+    "escrow",
+    "usdg",
+    "x402",
+    "ai-agents",
+    "robinhood-chain",
+    "mcp",
+    "model-context-protocol"
+  ],
+  "bin": {
+    "sealcove-mcp": "src/index.ts"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=20.19.0",
+    "bun": ">=1.1.0"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "bun build src/index.ts --outdir dist --target node --format esm --packages external && tsc -p tsconfig.build.json"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@sealcove/core": "workspace:*",
+    "@sealcove/sdk": "workspace:*",
+    "viem": "^2.58.13",
+    "zod": "^4.6.7"
+  }
+}

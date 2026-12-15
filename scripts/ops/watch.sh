@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# Health watchdog: relayer gas balance, API liveness and config, escrow on chain. Exits non-zero on any problem.
+# Alerts go to the journal (priority err), ~/.sealcove/alerts.log and every channel configured in
+# ~/.sealcove/alert.env (Telegram and/or a JSON webhook, see lib-alert.sh). A problem set is sent at most once an hour,
+# and a "back to normal" message follows when it clears.
+# env: MIN_RELAYER_ETH (default 0.0010), API_URL (default http://127.0.0.1:8793), RPC_URL, MAX_OFFSITE_MIN (default 200)
+set -uo pipefail
+. "$(dirname "$0")/lib-alert.sh"
+API_URL="${API_URL:-http://127.0.0.1:8793}"
+RPC_URL="${RPC_URL:-https://rpc.mainnet.chain.robinhood.com}"
+MIN_ETH="${MIN_RELAYER_ETH:-0.0010}"
+PUBLIC_URL="${PUBLIC_CHECK_URL-https://sealcove.xyz}"   # set PUBLIC_CHECK_URL= (empty) to skip
+LOG="$HOME/.sealcove/alerts.log"
+problems=()
+
+cfg="$(curl -fsS --max-time 15 "$API_URL/api/config" 2>/dev/null)" || { problems+=("API not answering at $API_URL"); cfg=""; }
+if [ -n "$cfg" ]; then
+  relayer="$(jq -r .relayer <<<"$cfg")"; escrow="$(jq -r .escrow <<<"$cfg")"
+  [ "$(jq -r .chainId <<<"$cfg")" = "4663" ] || problems+=("API reports chain $(jq -r .chainId <<<"$cfg"), expected 4663")
+  bal="$(cast balance "$relayer" --rpc-url "$RPC_URL" --ether 2>/dev/null)" || { problems+=("RPC unreachable (balance of $relayer)"); bal=""; }
+  if [ -n "$bal" ] && awk -v b="$bal" -v m="$MIN_ETH" 'BEGIN{exit !(b+0 < m+0)}'; then
+    problems+=("relayer $relayer is low on gas: $bal ETH < $MIN_ETH ETH — lock/release/refund relays will stop")
+  fi
+  code="$(cast code "$escrow" --rpc-url "$RPC_URL" 2>/dev/null || true)"
+  [ -n "$code" ] && [ "$code" != "0x" ] || problems+=("escrow $escrow has no code (or RPC failed)")
+  # v2.1 only (v2 has no revoked()): owner must not be the arbiter, and neither arbiter nor verifier may be revoked
+  if cast call "$escrow" 'pendingOwner()(address)' --rpc-url "$RPC_URL" >/dev/null 2>&1; then
+    ecall() { cast call "$escrow" "$@" --rpc-url "$RPC_URL" 2>/dev/null | cut -d' ' -f1; }
+    eowner="$(ecall 'owner()(address)')"; earb="$(ecall 'arbiter()(address)')"; ever="$(ecall 'verifier()(address)')"
+    [ -n "$eowner" ] && [ "$(tr A-Z a-z <<<"$eowner")" != "$(tr A-Z a-z <<<"$earb")" ] || problems+=("escrow owner() equals arbiter() (or RPC failed)")
+    [ "$(ecall 'revoked(address)(bool)' "$earb")" != "true" ] || problems+=("escrow arbiter $earb is revoked: new disputes cannot be ruled")
+    if [ -n "$ever" ] && [ "$ever" != "0x0000000000000000000000000000000000000000" ] && [ "$(ecall 'revoked(address)(bool)' "$ever")" = "true" ]; then
+      problems+=("escrow verifier $ever is revoked: auto-release attestations fail")
+    fi
+  fi
+fi
+
+# --- extra checks: arbiter keys, backups, disk, sibling units ---
+if [ -n "$cfg" ] && [ "$(jq -r '.arbiterKeyPq // empty' <<<"$cfg")" = "" ]; then
+  problems+=("arbiter has not registered sealing keys: disputes are unavailable (sign in as the arbiter wallet and register keys in the app)")
+fi
+BK="$HOME/.sealcove/db-backups"
+if [ -z "$(find "$BK" -name 'sealcove-*.db.gz' -mmin -150 2>/dev/null | head -1)" ]; then
+  problems+=("no database backup newer than 150 minutes in $BK")
+fi
+used="$(df --output=pcent / | tail -1 | tr -dc 0-9)"
+[ "${used:-0}" -lt "${MAX_DISK_PCT:-95}" ] || problems+=("root filesystem is ${used}% full")
+# off-box backups are only expected once ~/.sealcove/offsite.env exists (see offsite-backup.sh)
+if [ -f "$HOME/.sealcove/offsite.env" ] && [ -z "$(find "$HOME/.sealcove/.offsite-ok" -mmin "-${MAX_OFFSITE_MIN:-200}" 2>/dev/null)" ]; then
+  problems+=("no verified off-box backup in the last ${MAX_OFFSITE_MIN:-200} minutes (journalctl -u sealcove-offsite)")
+fi
+for u in sealcove-api sealcove-backup sealcove-offsite sealcove-xyz; do
+  [ "$(systemctl is-failed "$u" 2>/dev/null || true)" != "failed" ] || problems+=("systemd unit $u is in failed state")
+done
+
+if [ -n "$PUBLIC_URL" ] && [ -n "$cfg" ]; then
+  pub="$(curl -fsS --max-time 20 "$PUBLIC_URL/api/config" 2>/dev/null)" || { problems+=("public site $PUBLIC_URL not answering (tunnel or DNS down)"); pub=""; }
+  if [ -n "$pub" ] && [ "$(jq -r .escrow <<<"$pub" | tr A-Z a-z)" != "$(jq -r .escrow <<<"$cfg" | tr A-Z a-z)" ]; then
+    problems+=("public site $PUBLIC_URL serves a different escrow than the local API")
+  fi
+fi
+
+STATE="$HOME/.sealcove/.alert-state"
+if [ "${#problems[@]}" -eq 0 ]; then
+  echo "ok relayer=${relayer} balance=${bal} ETH"
+  if [ -f "$STATE" ]; then
+    send_alert "SeaLCove OK again on $(hostname): relayer ${bal} ETH, all checks pass" && rm -f "$STATE"
+  fi
+  exit 0
+fi
+msg="SeaLCove ALERT on $(hostname): $(printf '%s; ' "${problems[@]}")"
+echo "$msg" >&2
+echo "$(date -u +%FT%TZ) $msg" >> "$LOG"
+# Send a given problem set at most once an hour, so a persistent fault does not page every 5 minutes.
+sig="$(printf '%s' "${problems[*]}" | sha256sum | cut -d' ' -f1)"
+if ! { [ -f "$STATE" ] && [ "$(cut -d' ' -f1 "$STATE")" = "$sig" ] && [ $(( $(date +%s) - $(cut -d' ' -f2 "$STATE") )) -lt 3600 ]; }; then
+  send_alert "$msg" && echo "$sig $(date +%s)" > "$STATE"
+fi
+exit 1

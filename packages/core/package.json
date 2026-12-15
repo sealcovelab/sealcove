@@ -1,0 +1,50 @@
+{
+  "name": "@sealcove/core",
+  "version": "0.1.0",
+  "description": "Shared protocol code for SeaLCove: sealed briefs (X25519 and X-Wing), terms commitments, escrow EIP-712 builders, x402 offer checks, ERC-8004 helpers.",
+  "type": "module",
+  "license": "MIT",
+  "homepage": "https://sealcove.xyz",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sealcovelab/sealcove.git",
+    "directory": "packages/core"
+  },
+  "bugs": {
+    "url": "https://github.com/sealcovelab/sealcove/issues"
+  },
+  "keywords": [
+    "sealcove",
+    "escrow",
+    "usdg",
+    "x402",
+    "ai-agents",
+    "robinhood-chain",
+    "eip-712"
+  ],
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "sideEffects": false,
+  "engines": {
+    "node": ">=20.19.0",
+    "bun": ">=1.1.0"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "bun build src/index.ts --outdir dist --target node --format esm --packages external && tsc -p tsconfig.build.json"
+  },
+  "dependencies": {
+    "@noble/ciphers": "^2.5.0",
+    "@noble/curves": "^2.5.0",
+    "@noble/hashes": "^2.5.0",
+    "@noble/post-quantum": "^0.8.0",
+    "viem": "^2.58.13"
+  }
+}

@@ -1,0 +1,20 @@
+[Unit]
+Description=SeaLCove encrypted off-box backup (database, optional key files and source bundle)
+After=sealcove-backup.service
+OnFailure=sealcove-alert@%n.service
+# does nothing (and does not fail) until ~/.sealcove/offsite.env exists
+ConditionPathExists=/root/.sealcove/offsite.env
+
+[Service]
+Type=oneshot
+Environment=HOME=/root
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+WorkingDirectory=/root/sealcove-release
+ExecStart=/root/sealcove-release/scripts/ops/offsite-backup.sh
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/root/.sealcove
+UMask=0077
+TimeoutStartSec=900

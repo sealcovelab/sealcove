@@ -1,0 +1,16 @@
+[Unit]
+Description=SeaLCove SQLite backup
+OnFailure=sealcove-alert@%n.service
+
+[Service]
+Environment=HOME=/root
+Environment=DB_PATH=/root/.sealcove/sealcove-v2.db
+Type=oneshot
+WorkingDirectory=/root/sealcove-release
+ExecStart=/root/sealcove-release/scripts/ops/backup-db.sh
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/root/.sealcove
+UMask=0077

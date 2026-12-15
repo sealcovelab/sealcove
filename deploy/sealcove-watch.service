@@ -1,0 +1,15 @@
+[Unit]
+Description=SeaLCove health watchdog (relayer gas, API, escrow, backups, disk)
+
+[Service]
+Environment=HOME=/root
+Type=oneshot
+WorkingDirectory=/root/sealcove-release
+EnvironmentFile=-/root/.sealcove/alert.env
+Environment=PATH=/root/.foundry/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/root/sealcove-release/scripts/ops/watch.sh
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/root/.sealcove

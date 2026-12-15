@@ -1,0 +1,44 @@
+[Unit]
+Description=SeaLCove API + site + app (Robinhood Chain 4663)
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+OnFailure=sealcove-alert@%n.service
+
+[Service]
+Type=simple
+WorkingDirectory=/root/sealcove-release
+EnvironmentFile=/root/.sealcove/prod-v2.env
+ExecStart=/root/.bun/bin/bun api/src/main.ts
+Restart=always
+RestartSec=3
+TimeoutStopSec=20
+
+# Isolation: the service sees only the frozen release tree, the bun binary and ~/.sealcove (database, backups).
+# It cannot read the rest of /root (other projects, agents, tunnels) and cannot write outside ~/.sealcove.
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=tmpfs
+BindReadOnlyPaths=/root/.bun /root/sealcove-release
+BindPaths=/root/.sealcove
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+SystemCallArchitectures=native
+UMask=0077
+MemoryMax=1G
+TasksMax=256
+OOMScoreAdjust=-500
+
+[Install]
+WantedBy=multi-user.target

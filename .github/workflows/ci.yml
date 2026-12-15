@@ -1,0 +1,41 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  typescript:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.3
+      - run: bun install --frozen-lockfile
+      - run: bun run typecheck
+      - run: bun test packages api app/test scripts/dev/site.test.ts scripts/dev/verify-deployment.test.ts
+      - name: No secrets in the tree
+        run: scripts/ops/scan-secrets.sh .
+
+  contracts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: foundry-rs/foundry-toolchain@v1
+      - name: Build and test escrow v2.1
+        working-directory: contracts
+        run: |
+          forge build
+          forge test
+      - name: Build the live v2 source
+        working-directory: contracts/v2-live
+        run: forge build

@@ -1,0 +1,10 @@
+[Unit]
+Description=Hourly SeaLCove off-box backup (30 minutes after the local backup)
+
+[Timer]
+OnCalendar=*:30
+Persistent=true
+RandomizedDelaySec=120
+
+[Install]
+WantedBy=timers.target

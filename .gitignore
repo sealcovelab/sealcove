@@ -1,0 +1,16 @@
+node_modules/
+data/
+.env
+.env.*
+!.env.example
+*.db
+*.db-*
+*.key
+app/dist/
+packages/*/dist/
+contracts/out/
+contracts/cache/
+contracts/broadcast/
+contracts/v2-live/out/
+contracts/v2-live/cache/
+.omp/

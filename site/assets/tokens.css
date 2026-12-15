@@ -1,0 +1,137 @@
+@font-face { font-family:"Archivo"; src:url(/assets/type/archivo.woff2) format("woff2"); font-weight:100 900; font-display:swap }
+@font-face { font-family:"Instrument Sans"; src:url(/assets/type/instrument-sans.woff2) format("woff2"); font-weight:400 700; font-display:swap }
+@font-face { font-family:"Chivo Mono"; src:url(/assets/type/chivo-mono.woff2) format("woff2"); font-weight:100 900; font-display:swap }
+:root {
+  color-scheme: dark;
+
+  /* ── abyss ramp ───────────────────────────── */
+  --bg-0: #1b1b1b;
+  --bg-1: #191919;
+  --bg-2: #212121;
+  --bg-3: #2b2b2b;
+  --bg-4: #333333;
+
+  /* ── pearl text ───────────────────────────── */
+  --text: #fafafa;
+  --text-2: #dedede;
+  --text-3: #bdbdbd;
+  --text-4: #aaa;
+
+  /* ── accent ───────────────────────────────── */
+  --aqua: #e0e0e0;
+  --aqua-2: #ccc;
+  --aqua-3: #7c7c7c;
+  --aqua-ink: #151515;
+  --aqua-glow: rgba(193,193,193, 0.22);
+  --aqua-soft: #ffffff12;
+  --amber: #c4c4c4;
+  --amber-soft: rgba(188,188,188, 0.10);
+  --violet: #b8b8b8;
+
+  /* ── surfaces ─────────────────────────────── */
+  --panel: #1e1e1e;
+  --panel-2: #262626;
+  --panel-3: #2e2e2e;
+  --panel-solid: #1f1f1f;
+  --line: #d6d6d623;
+  --line-2: #dadada44;
+  --line-3: #d4d4d48c;
+  --highlight: none;
+  --pearl-grad: linear-gradient(var(--text),var(--text));
+  --btn-grad: #eeeeee;
+  --btn-glow: none;
+  --glow-floor: none;
+
+  /* ── states ───────────────────────────────── */
+  --ok: #bababa;
+  --warn: var(--amber);
+  --bad: #999999;
+
+  /* ── type ─────────────────────────────────── */
+  --font-display: "Instrument Sans",sans-serif;
+  --font-ui: "Instrument Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono: "Chivo Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --display-wdth: 106;
+  --display-weight: 590;
+  --display-track: -.04em;
+  --site-wrap: 1288px;
+  --site-gutter: 24px;
+
+  /* ── geometry ─────────────────────────────── */
+  --r-xs: 2px;
+  --r-sm: 3px;
+  --r-md: 9px;
+  --r-lg: 12px;
+  --r-xl: 16px;
+  --r-pill: 3px;
+  --shadow-1: none;
+  --shadow-2: 0 15px 52px #00000022;
+  --shadow-3: 0 60px 120px -50px rgba(0,0,0, 0.9), 0 0 0 1px rgba(233,233,233, 0.04);
+  --ring: 0 0 0 3px #d9d9d9;
+
+  /* ── motion ───────────────────────────────── */
+  --ease: cubic-bezier(0.22, 0.8, 0.24, 1);
+  --t-fast: 140ms;
+  --t-med: 260ms;
+  --t-slow: 360ms;
+
+  /* ── legacy aliases (kept resolvable for app/) ─ */
+  --abyss: var(--bg-0);
+  --deep: var(--bg-2);
+  --trench: var(--bg-3);
+  --shelf: var(--bg-4);
+  --reef: #272727;
+  --harbor: var(--aqua-3);
+  --harbor-2: #424242;
+  --harbor-ink: var(--text);
+  --ink: var(--text);
+  --ink-2: var(--text-2);
+  --mut: var(--text-3);
+  --dim: var(--text-4);
+  --hair: var(--line);
+  --hair-2: var(--line-2);
+  --rule: var(--line);
+  --rule-2: var(--line-2);
+  --glass: var(--panel);
+  --glass-2: var(--panel-2);
+  --sea: var(--aqua);
+  --sea-2: var(--aqua-2);
+  --sea-ink: var(--aqua-ink);
+  --sea-glow: var(--aqua-glow);
+  --pearl: var(--text);
+  --pearl-2: var(--text-2);
+  --buoy: var(--amber);
+  --tide: var(--violet);
+  --font-pixel: var(--font-mono);
+  --display-wdth-tight: 100;
+  --stamp: var(--btn-glow);
+  --stamp-ink: var(--shadow-1);
+  --stamp-abyss: var(--shadow-1);
+  --stamp-card: var(--shadow-2);
+  --stamp-sheet: var(--shadow-1);
+  --chart-line: var(--line);
+  --chart-line-2: var(--line-3);
+  --harbor-tint: var(--aqua-soft);
+
+  /* ── later additions ──────────────────────── */
+  --aqua-line: #fff3;
+  --field: url(/assets/tidal-field.webp?v=20261215-0240);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root { --t-fast: 0ms; --t-med: 0ms; --t-slow: 0ms; }
+}
+
+/* The art variables the app reads; the body scope keeps them from being shadowed by :root. */
+body{--headland:url(/assets/tidal-field.webp?v=20261215-0240);--chart-art:url(/assets/passage.svg?v=20261215-0240)}
+body .btn,body .copy,body .doc-actions button{font:570 14px/1.3 var(--font-ui);letter-spacing:-.01em;border-radius:9px;box-shadow:none}
+body .btn.btn-primary{position:relative;clip-path:none;box-shadow:none}
+body .btn.btn-primary:hover{filter:brightness(1.07);box-shadow:none}
+body .btn-primary:hover{color:#141414}
+body .btn.btn-primary:focus-visible{outline:3px solid var(--aqua-ink);outline-offset:-5px}
+body .brand,body .brand .wordmark{font-size:21px}
+body .brand .wordmark{font-weight:720;letter-spacing:-.04em}
+body .brand{font-weight:670;letter-spacing:-.06em}
+body .brand img{image-rendering:pixelated;object-fit:contain;border-radius:0;box-shadow:none;background:transparent}
+body .btn,body button,body a{-webkit-tap-highlight-color:transparent}
+::selection{background:#ddd;color:#111}

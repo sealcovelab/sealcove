@@ -1,0 +1,13 @@
+[Unit]
+Description=SeaLCove alert for failed unit %i
+
+[Service]
+Type=oneshot
+Environment=HOME=/root
+EnvironmentFile=-/root/.sealcove/alert.env
+ExecStart=/root/sealcove-release/scripts/ops/notify.sh %i
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/root/.sealcove

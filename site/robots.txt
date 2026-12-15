@@ -1,0 +1,6 @@
+User-agent: *
+Allow: /
+Disallow: /api/
+Disallow: /app/dist/
+
+Sitemap: https://sealcove.xyz/sitemap.xml

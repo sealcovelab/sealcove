@@ -1,0 +1,22 @@
+[profile.default]
+src = "src"
+test = "test"
+script = "script"
+out = "out"
+libs = ["lib"]
+solc_version = "0.8.28"
+evm_version = "cancun"
+optimizer = true
+optimizer_runs = 10000
+remappings = ["forge-std/=lib/forge-std/src/"]
+
+[lint]
+lint_on_build = false
+
+[fuzz]
+runs = 512
+
+[invariant]
+runs = 48
+depth = 16
+fail_on_revert = false
