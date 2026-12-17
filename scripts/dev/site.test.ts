@@ -155,24 +155,39 @@ describe("x402 and worker docs", () => {
 });
 
 describe("openness and token claims", () => {
-  test("no page tells a visitor to install a SeaLCove package, or says the repository is public", () => {
+  test("install commands name only packages that are published on npm", () => {
+    const published = new Set(["core", "sdk", "mcp"]);
     for (const page of pages) {
       const html = read(page);
-      expect({ page, install: /\b(npm|pnpm|yarn|bun)\s+(install|add|i)\s+@?sealcove/i.test(html) || /\bnpx\s+@?sealcove/i.test(html) }).toEqual({ page, install: false });
-      expect({ page, claim: /open[- ]source(d)?\b(?![^.<]{0,60}\b(not|coming|planned)\b)/i.test(html) || /(repository|repo|source code) is (now )?public/i.test(html) }).toEqual({ page, claim: false });
+      for (const m of html.matchAll(/\b(?:npm|pnpm|yarn|bun)\s+(?:install|add|i)\s+(?:-g\s+)?@sealcove\/([a-z-]+)/gi)) {
+        expect({ page, name: m[1], published: published.has(m[1]!) }).toEqual({ page, name: m[1], published: true });
+      }
+      // the old "coming soon" wording must not linger now that the packages and the repository are live
+      expect({ page, stale: /not on npm yet|repository is not public|run it from source for now/i.test(html) }).toEqual({ page, stale: false });
     }
   });
 
-  test("the roadmap has the four groups, and the token page and landing say no token exists", () => {
+  test("the roadmap has the four groups, and the token page and landing name SEAL as the only token", () => {
     const roadmap = read("docs/roadmap.html");
     for (const id of ["live", "next", "building", "not-planned"]) expect(roadmap).toContain(`<h2 id="${id}">`);
     const token = read("docs/token.html");
-    for (const phrase of ["No token exists", "placeholder", "not ours", "revenue share"]) expect({ phrase, found: token.includes(phrase) }).toEqual({ phrase, found: true });
+    for (const phrase of [SEAL_CA, "not ours", "revenue share", "switched off"]) expect({ phrase, found: token.includes(phrase) }).toEqual({ phrase, found: true });
     const landing = read("index.html");
     expect(landing).toContain('href="/docs/token.html"');
-    expect(landing).toMatch(/No token exists yet/);
+    expect(landing).toMatch(/any other token using the SeaLCove name is not ours/);
     for (const id of ["scenario", "audience", "visibility", "x402", "holders"]) expect(landing).toContain(`<section id="${id}"`);
   });
+});
+
+const SEAL_CA = "0x3c207a546A87ec518ad88E6535A1754217a0d213";
+
+test("every header CA chip copies the SEAL contract, and no page still shows the placeholder", () => {
+  for (const page of pages) {
+    const html = read(page);
+    const chips = [...html.matchAll(/class="ca-tag"[^>]*data-copy="([^"]+)"/g)].map((m) => m[1]);
+    expect({ page, chips }).toEqual({ page, chips: [SEAL_CA] });
+    expect({ page, placeholder: /0x0000…0000|placeholder until launch|No project token is live/.test(html) }).toEqual({ page, placeholder: false });
+  }
 });
 
 describe("cache busting", () => {

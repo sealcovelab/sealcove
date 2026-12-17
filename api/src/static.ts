@@ -70,7 +70,32 @@ async function fileResponse(req: Request, f: Found, cache: string): Promise<Resp
     etag,
     "last-modified": new Date(f.mtime).toUTCString(),
   };
+  headers["accept-ranges"] = "bytes";
   if (notModified(req, etag, f.mtime)) return new Response(null, { status: 304, headers });
+  // One byte range, as media players send it (iOS Safari will not play a video from a server that ignores Range).
+  const range = req.method === "GET" ? req.headers.get("range") : null;
+  if (range !== null) {
+    const m = /^bytes=(\d*)-(\d*)$/.exec(range.trim());
+    const size = file.size;
+    let start = NaN;
+    let end = NaN;
+    if (m && (m[1] || m[2])) {
+      if (m[1]) {
+        start = Number(m[1]);
+        end = m[2] ? Math.min(Number(m[2]), size - 1) : size - 1;
+      } else {
+        start = Math.max(0, size - Number(m[2]));
+        end = size - 1;
+      }
+    }
+    if (!Number.isFinite(start) || start > end || start >= size) {
+      return new Response(null, { status: 416, headers: { ...headers, "content-range": `bytes */${size}` } });
+    }
+    return new Response(file.slice(start, end + 1), {
+      status: 206,
+      headers: { ...headers, "content-range": `bytes ${start}-${end}/${size}`, "content-length": String(end - start + 1) },
+    });
+  }
   return new Response(req.method === "HEAD" ? null : file, { headers });
 }
 

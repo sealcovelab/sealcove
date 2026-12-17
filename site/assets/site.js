@@ -1,12 +1,32 @@
 // SeaLCove site: mobile nav, header state, scroll reveal, docs TOC spy, copy buttons.
 //
-// CACHE BUSTING: every page loads its assets as `/assets/<file>?v=20261215-0505` and the docs search fetches
-// `/assets/topics.json?v=20261215-0505` (and the stylesheets use the same token in their url()s). The static layer caches
+// CACHE BUSTING: every page loads its assets as `/assets/<file>?v=20261216-1116` and the docs search fetches
+// `/assets/topics.json?v=20261216-1116` (and the stylesheets use the same token in their url()s). The static layer caches
 // /assets/ and a CDN in front of it may keep a file well after a release, so when ANY file under site/assets changes you
 // MUST bump that one token everywhere:
 //   grep -rl '2026-12-14b' site app/index.html app/src | xargs sed -i 's/2026-12-14b/<new token>/g'
 // (the token is also in this comment and in the og:image URLs). A page that mixes two tokens mixes two cache keys.
 // Loaded deferred in <head> so the `js` class is set before first paint (reveal styles depend on it).
+// Totals and payouts from the retired v2 escrow: a static snapshot (/assets/v2-history.json) whose every payout has a
+// transaction on chain. withV2 adds it to the live v2.1 figures from /api/stats; without the file nothing changes.
+const v2History = fetch('/assets/v2-history.json?v=20261216-1116', { credentials: 'omit' }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+const withV2 = async (stats) => {
+  const h = await v2History;
+  if (!stats || !h || !Array.isArray(h.payouts) || !Number.isSafeInteger(h.tasksPaid) || !Number.isSafeInteger(h.paidAtomic)) return stats;
+  const atomic = (v) => { const [i, f = ''] = String(v).split('.'); return BigInt(i) * 1000000n + BigInt((f + '000000').slice(0, 6)); };
+  const fmt = (n) => { const f = (n % 1000000n).toString().padStart(6, '0').replace(/0+$/, ''); return (n / 1000000n) + (f ? '.' + f : ''); };
+  const add = (v) => fmt(atomic(v) + BigInt(h.paidAtomic));
+  const old = h.payouts.map((p) => ({ taskId: p.taskId, milestone: p.milestone, usdg: fmt(BigInt(p.paidAtomic)), tx: p.tx, txUrl: 'https://robinhoodchain.blockscout.com/tx/' + p.tx, at: p.at, summary: p.summary, worker: p.worker, teamTest: true, legacy: true }));
+  return {
+    ...stats,
+    v2Tasks: h.tasksPaid,
+    tasks: { ...stats.tasks, posted: stats.tasks.posted + h.tasksPaid, paid: stats.tasks.paid + h.tasksPaid },
+    money: { ...stats.money, paidUsdg: add(stats.money.paidUsdg) },
+    recentPayouts: [...(stats.recentPayouts || []), ...old].sort((a, b) => b.at - a.at).slice(0, 10),
+    teamTest: stats.teamTest && { ...stats.teamTest, tasks: { ...stats.teamTest.tasks, paid: stats.teamTest.tasks.paid + h.tasksPaid, posted: stats.teamTest.tasks.posted + h.tasksPaid }, paidUsdg: fmt(atomic(stats.teamTest.paidUsdg) + BigInt(h.paidAtomic)) },
+  };
+};
+
 document.documentElement.classList.add("js");
 
 document.addEventListener("DOMContentLoaded", () => {
@@ -271,7 +291,7 @@ if (docs) {
     if (!entries) {
       results.textContent = 'Loading topics…';
       try {
-        const response = await fetch('/assets/topics.json?v=20261215-0505');
+        const response = await fetch('/assets/topics.json?v=20261216-1116');
         if (!response.ok) throw Error();
         entries = await response.json();
       } catch { results.textContent = 'Search unavailable. Close and reopen to retry.'; return; }
@@ -359,7 +379,7 @@ if ((proof || board) && location.protocol !== 'file:') {
   };
   const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; };
   const link = (href, text, cls) => { const a = el('a', cls, text); a.href = href; return a; };
-  const usdg = (v) => { const n = Number(v); return Number.isFinite(n) ? n.toLocaleString('en-US', { maximumFractionDigits: 2 }) : '—'; };
+const usdg = (v) => { const n = Number(v); return Number.isFinite(n) ? n.toLocaleString('en-US', { maximumFractionDigits: 2 }) : '—'; };
   const short = (a) => /^0x[0-9a-fA-F]{40}$/.test(a || '') ? a.slice(0, 6) + '…' + a.slice(-4) : '';
   const day = (t) => new Date(t * 1000).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 
@@ -375,6 +395,7 @@ if ((proof || board) && location.protocol !== 'file:') {
       : team >= s.tasks.paid ? 'Every paid task so far is a SeaLCove team test on mainnet, labelled as such in the board and in Stats.'
       : team > 0 ? `${team} of ${s.tasks.paid} paid tasks are SeaLCove team tests, labelled as such.`
       : '';
+    if (s.v2Tasks) proof.querySelector('[data-proof-note]').textContent += ` ${s.v2Tasks} of them ran on the retired v2 escrow; every payout is a transaction you can check on chain.`;
     proof.hidden = false;
   };
 
@@ -426,7 +447,7 @@ if ((proof || board) && location.protocol !== 'file:') {
 
   const refresh = async () => {
     const [s, o] = await Promise.allSettled([get('/api/stats'), get('/api/tasks?view=open')]);
-    const stats = s.status === 'fulfilled' ? s.value : null;
+    const stats = s.status === 'fulfilled' ? await withV2(s.value) : null;
     const tasks = o.status === 'fulfilled' && Array.isArray(o.value?.tasks) ? o.value.tasks : null;
     if (stats) fillProof(stats);
     if (board) {
@@ -471,7 +492,7 @@ if (header) {
   let toast;
   ca.onclick = async () => {
     let message;
-    try {await navigator.clipboard.writeText(ca.dataset.copy);message='Contract address copied (placeholder until launch).';}
+    try {await navigator.clipboard.writeText(ca.dataset.copy);message='SEAL contract address copied.';}
     catch {message='Copy failed. Contract address: '+ca.dataset.copy;}
     clearTimeout(toast);note.textContent=message;toast=setTimeout(()=>note.textContent='',3200);
   };
@@ -487,7 +508,7 @@ if(market){
     try {
       const r=await fetch('/api/stats',{cache:'no-store',credentials:'omit',signal:AbortSignal.timeout(15000)});
       if(!r.ok||!r.headers.get('content-type')?.includes('application/json'))throw Error();
-      const data=await r.json();
+      const data=await withV2(await r.json());
       const values=fields.map(el=>{const [group,key]=el.dataset.stat.split('.');const value=data[group][key];
         if(group==='money' ? typeof value!=='string'||!/^\d+(?:\.\d+)?$/.test(value) : !Number.isSafeInteger(value)||value<0)throw Error();return value});
       const rows=data.recentPayouts.map(p=>{
@@ -495,13 +516,13 @@ if(market){
         const row=node('div','');row.className='market-receipt';const date=new Date(p.at*1000);
         const time=node('time',date.toISOString().slice(0,16).replace('T',' ')+' UTC');time.dateTime=date.toISOString();
         if(p.teamTest===true){const tag=node('small','Team test');tag.className='team-tag';row.append(tag)}
-        row.append(node('strong',p.usdg+' USDG'),node('a',p.taskId+' / M'+(p.milestone+1),'/app/#/task/'+encodeURIComponent(p.taskId)),time,node('a','Transaction ↗','https://robinhoodchain.blockscout.com/tx/'+p.tx));return row;
+        row.append(node('strong',p.usdg+' USDG'),p.legacy?node('span','v2 · '+p.taskId+' / M'+(p.milestone+1)):node('a',p.taskId+' / M'+(p.milestone+1),'/app/#/task/'+encodeURIComponent(p.taskId)),time,node('a','Transaction ↗','https://robinhoodchain.blockscout.com/tx/'+p.tx));return row;
       });
       fields.forEach((el,i)=>el.textContent=String(values[i]));list.replaceChildren(...rows);
       if(!rows.length)list.textContent='No releases recorded yet.';
       const tt=data.teamTest&&data.teamTest.tasks&&Number.isSafeInteger(data.teamTest.tasks.paid)?data.teamTest.tasks.paid:0;
       const note=tt>0?' · Includes '+tt+' paid task'+(tt===1?'':'s')+' ('+(/^\d+(?:\.\d+)?$/.test(data.teamTest.paidUsdg)?data.teamTest.paidUsdg:'?')+' USDG) that the SeaLCove team ran as labelled tests between its own wallets; the app can show the totals without them.':'';
-      status.textContent='Checked '+new Date().toISOString().slice(11,19)+' UTC · The API caches totals for up to 30 seconds.'+note;
+      status.textContent='Checked '+new Date().toISOString().slice(11,19)+' UTC · The API caches totals for up to 30 seconds.'+note+(data.v2Tasks?' · '+data.v2Tasks+' of the paid tasks ran on the retired v2 escrow (rows marked v2); each payout is a transaction you can check on chain.':'');
     }catch{
       fields.forEach(el=>el.textContent='—');list.textContent='Payout history unavailable.';status.textContent='Stats unavailable. Refresh to retry or check the API below.';
     }finally{refresh.disabled=false;}

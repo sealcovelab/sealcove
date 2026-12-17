@@ -12,7 +12,7 @@ Site and docs: <https://sealcove.xyz> · [docs](https://sealcove.xyz/docs/) · [
 - **Pilot, capped at 50 USDG per task** (and per agreement). The owner can change the cap on chain; the pilot keeps it at 50.
 - **Escrow v2.1 is live** at `0x54B0707dFe33F398874190Cd4A69E159b714BEA1` (block 138421107), source in [`contracts/src/SealCoveEscrow.sol`](contracts/src/SealCoveEscrow.sol). It is **unaudited**.
 - v2.1 adds signature deadlines, receipt-bound release and dispute, a separate two-step owner, key revocation, and a 50/50 split when a dispute times out (EIP-712 domain version `"2.1"`). It replaced escrow v2 (`0x7018bD7065b7aca10eeCbef1d09e119EdD3DC36b`, block 137736816, source in [`contracts/v2-live`](contracts/v2-live)), which is retired and empty; the API, app, SDK and MCP server in this tree talk to v2.1 only.
-- **There is no token.** Any "SeaLCove" token is not ours.
+- **SEAL is the only SeaLCove token** (`0x3c207a546A87ec518ad88E6535A1754217a0d213` on Robinhood Chain). Tasks never settle in it and the holder perks are switched off. Any other "SeaLCove" token is not ours.
 - **The arbiter is a person** operating a wallet: not an enclave, not an AI, no TEE or TDX attestation anywhere. The verifier is a key held by the SeaLCove server and only matters for tasks that opt in to auto-release.
 - Known weaknesses (unauthenticated sealing-key directory, wallet-derived keys, relayer gas abuse, reputation that can be farmed, USDG issuer powers) are listed in [`docs/protocol.md`](docs/protocol.md) and [`SECURITY.md`](SECURITY.md).
 

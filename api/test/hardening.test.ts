@@ -111,6 +111,32 @@ describe("static files stay inside their directory", () => {
     expect((await get("/robots.txt"))!.headers.get("cache-control")).toBe("public, max-age=3600, must-revalidate");
   });
 
+  test("byte ranges: 206 with the slice, suffix ranges, 416 when unsatisfiable, ignored on HEAD", async () => {
+    const whole = new Uint8Array(await (await get("/assets/site.js"))!.arrayBuffer());
+    const size = whole.length;
+    expect(size).toBeGreaterThan(10);
+    expect((await get("/assets/site.js"))!.headers.get("accept-ranges")).toBe("bytes");
+    const part = (await get("/assets/site.js", { range: "bytes=2-5" }))!;
+    expect(part.status).toBe(206);
+    expect(part.headers.get("content-range")).toBe(`bytes 2-5/${size}`);
+    expect(part.headers.get("content-length")).toBe("4");
+    expect(new Uint8Array(await part.arrayBuffer())).toEqual(whole.slice(2, 6));
+    const open = (await get("/assets/site.js", { range: "bytes=3-" }))!;
+    expect(open.status).toBe(206);
+    expect(new Uint8Array(await open.arrayBuffer())).toEqual(whole.slice(3));
+    const tail = (await get("/assets/site.js", { range: "bytes=-4" }))!;
+    expect(tail.headers.get("content-range")).toBe(`bytes ${size - 4}-${size - 1}/${size}`);
+    expect(new Uint8Array(await tail.arrayBuffer())).toEqual(whole.slice(size - 4));
+    const clamped = (await get("/assets/site.js", { range: `bytes=0-${size + 500}` }))!;
+    expect(clamped.headers.get("content-range")).toBe(`bytes 0-${size - 1}/${size}`);
+    for (const bad of [`bytes=${size}-`, "bytes=5-2", "bytes=-", "bytes=0-1,3-4", "items=0-1"]) {
+      const r = (await get("/assets/site.js", { range: bad }))!;
+      expect({ bad, status: r.status }).toEqual({ bad, status: 416 });
+      expect(r.headers.get("content-range")).toBe(`bytes */${size}`);
+    }
+    expect((await get("/assets/site.js", { range: "bytes=0-1" }, "HEAD"))!.status).toBe(200);
+  });
+
   test("conditional requests get 304 by ETag or Last-Modified", async () => {
     const first = (await get("/assets/site.js"))!;
     const etag = first.headers.get("etag")!;

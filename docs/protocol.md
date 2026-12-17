@@ -10,7 +10,7 @@ Honesty rules (UI, docs, API text):
 
 - The arbiter is a *person operating a wallet*. It is not an enclave and not an AI. Nothing in SeaLCove claims TEE/TDX attestation.
 - The verifier is a key held by the SeaLCove server, and says so wherever it is shown.
-- The contract is unaudited. The pilot cap stays 50 USDG per task. There is no token.
+- The contract is unaudited. The pilot cap stays 50 USDG per task. The SeaLCove token, SEAL (`0x3c207a546A87ec518ad88E6535A1754217a0d213`), plays no part in the protocol.
 
 v2 is a **clean cutover**: a new escrow address and a new database file. The v1 escrow (`0x3A1db2615dB16556eD223AAbF04A36906Ace01D0`) is retired and empty; it is history only and v2 clients refuse it.
 
@@ -319,7 +319,7 @@ The SeaLCove team runs about twenty wallets (`TEAM_TEST_WALLETS`, comma-separate
 
 ### Holder utility (optional; inert until a token is configured)
 
-SeaLCove has **no token yet**. A deployment whose operator later launches a plain ERC-20 sets `TOKEN_ADDRESS` and gains three perks for holders. With `TOKEN_ADDRESS` unset none of this exists: `/api/config` has `"token": null`, no endpoint, check or limit below applies, `GET /api/vote` and `POST /api/vote` answer 404 like any unknown route, and the app shows nothing token related. The perks never touch money: the 50 USDG per-task cap, the escrow rules, the review windows and the dispute rules are the same for everyone, and the escrow contract remains unaudited.
+The SeaLCove token is **SEAL** (`0x3c207a546A87ec518ad88E6535A1754217a0d213`, a plain ERC-20). A deployment sets `TOKEN_ADDRESS` to switch on three perks for holders; sealcove.xyz has not set it yet. With `TOKEN_ADDRESS` unset none of this exists: `/api/config` has `"token": null`, no endpoint, check or limit below applies, `GET /api/vote` and `POST /api/vote` answer 404 like any unknown route, and the app shows nothing token related. The perks never touch money: the 50 USDG per-task cap, the escrow rules, the review windows and the dispute rules are the same for everyone, and the escrow contract remains unaudited.
 
 | Env | Meaning |
 |---|---|

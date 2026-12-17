@@ -122,3 +122,11 @@
 @media (max-width:760px){.scene,.scene.three{grid-template-columns:1fr}}
 .scene+.footnote,.matrix-wrap+.footnote,.trace+.footnote,.explain+.footnote{margin-top:34px}
 .matrix-wrap+.footnote,.explain+.footnote{max-width:900px;margin-inline:auto;text-transform:none;font:14px/1.6 var(--font-ui);color:#ababab}
+.seal-head .nav .nav-social{display:flex;align-items:center;gap:6px;flex:none;position:static}
+.seal-head .nav .nav-social a{display:grid;place-items:center;width:38px;height:38px;border:1px solid #ffffff18;border-radius:7px;background:#272727;color:#d6d6d6}
+.seal-head .nav .nav-social a:hover{background:#333;color:#fff}
+.seal-head .nav .nav-social svg{width:16px;height:16px;fill:currentColor}
+@media (max-width:960px){.seal-head .nav .nav-social{display:none}}
+
+#demo .demo-frame{margin-top:30px;border:1px solid var(--line-2);border-radius:14px;overflow:hidden;background:#000;aspect-ratio:16/9;box-shadow:0 24px 60px #0008}
+#demo video{display:block;width:100%;height:100%;object-fit:cover;background:#000}

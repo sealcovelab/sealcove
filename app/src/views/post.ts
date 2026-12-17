@@ -155,7 +155,7 @@ function attestSecretDialog(taskId: string, secret: string): Promise<void> {
 
 export const postView: View = (_, ctx) => {
   const key = new URLSearchParams(location.hash.split("?")[1]).get("template");
-  const template = templates.find(t => t.category === key);
+  const template = templates.find(t => t.key === key);
   const applyTemplate = (t: typeof templates[number]) => {
     draft = { ...freshDraft(), summary:t.summary, category:t.category, deadlineHours:"48",
       milestones:t.milestones.map(title => ({title, amount:""})), spec:t.spec,
