@@ -27,7 +27,7 @@ import { cfg, sameAddr, state } from "../state.ts";
 import { copyBtn, errorMessage, hashChip, inlineError, modal, setBusy, showError, toast } from "../ui.ts";
 import { noArbiterKeyNote, pageHead } from "../components.ts";
 import { renderMarkdown } from "../markdown.ts";
-import { requireSession, sealingKeys } from "../wallet.ts";
+import { keyBinding, requireSession, sealingKeys } from "../wallet.ts";
 import { checkBoxSize } from "../flows.ts";
 import { DRAFT_KIND, MAX_DRAFT_CHARS, parseDraft, type DraftLimits, type ImportedDraft } from "../draft-import.ts";
 import { go, type View } from "../router.ts";
@@ -803,6 +803,7 @@ export const postView: View = (_, ctx) => {
             commitment,
             requesterKey: keys.x25519.pub,
             requesterKeyPq: keys.pq.publicKey,
+            requesterKeySig: await keyBinding(),
             reviewWindowHours: brief.reviewWindowHours,
             autoRelease: brief.autoRelease,
             box,

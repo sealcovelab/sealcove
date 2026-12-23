@@ -16,6 +16,7 @@ import {
   type MilestoneRow,
 } from "./model.ts";
 import { retryFeedback, scheduleFeedback } from "./reputation.ts";
+import { pruneRelayUsage } from "./relay-budget.ts";
 
 const lastOf = <E extends EscrowLog["event"]>(logs: EscrowLog[] | null, event: E): Extract<EscrowLog, { event: E }> | undefined =>
   logs?.filter((l): l is Extract<EscrowLog, { event: E }> => l.event === event).at(-1);
@@ -278,5 +279,6 @@ export async function sweep(d: Deps): Promise<void> {
       console.error(`[api] sync of task ${id} failed: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
+  pruneRelayUsage(d);
   await retryFeedback(d);
 }

@@ -2,7 +2,7 @@ import { createHmac, randomBytes } from "node:crypto";
 import { lookup } from "node:dns/promises";
 import { request as httpsRequest } from "node:https";
 import { isIP, type LookupFunction } from "node:net";
-import { ESCROW_LIMITS } from "@sealcove/core";
+import { ESCROW_LIMITS, type WebhookEvent } from "@sealcove/core";
 import type { Address } from "viem";
 import type { Database } from "bun:sqlite";
 import { bad, conflict, notFound } from "./http.ts";
@@ -55,6 +55,11 @@ const STOP_AFTER_FAILURES_PER_PASS = 3; // a dead endpoint is not hammered withi
 const SEND_TIMEOUT_MS = 6000;
 const MAX_URL = 500;
 const MAX_DELIVERIES_LIST = 200;
+const FEED_IDLE_SECONDS = 30 * 86400; // a feed nobody reads for this long is dropped
+const FEED_DEFAULT_LIMIT = 50;
+const FEED_MAX_LIMIT = 100;
+export const FEED_MAX_WAIT_SECONDS = 25;
+const FEED_POLL_MS = 1000; // how often a waiting request looks at the database
 
 export interface WebhookRow {
   address: string;
@@ -320,7 +325,7 @@ export async function setWebhook(d: Deps, me: Address, body: Record<string, unkn
       )
       .run(me, url, sealed, now, events);
     // Events from before this registration are never sent to the new endpoint.
-    d.db.query("DELETE FROM notify_events WHERE address = ? AND delivered_at IS NULL").run(me);
+    detachWebhookRows(d, me, true);
   }
   return {
     url,
@@ -333,8 +338,18 @@ export async function setWebhook(d: Deps, me: Address, body: Record<string, unkn
   };
 }
 
+/**
+ * Takes the caller's queued rows away from the webhook sender: a wallet that also reads the feed keeps them as feed-only
+ * rows, any other wallet's are deleted. `pendingOnly` leaves what was delivered alone.
+ */
+function detachWebhookRows(d: Deps, me: string, pendingOnly: boolean): void {
+  const scope = pendingOnly ? "AND delivered_at IS NULL" : "";
+  d.db.query(`DELETE FROM notify_events WHERE address = ?1 ${scope} AND NOT EXISTS (SELECT 1 FROM event_feeds WHERE address = ?1)`).run(me);
+  d.db.query(`UPDATE notify_events SET webhook = 0 WHERE address = ?1 ${scope}`).run(me);
+}
+
 export function deleteWebhook(d: Deps, me: Address): Record<string, unknown> {
-  d.db.query("DELETE FROM notify_events WHERE address = ?").run(me);
+  detachWebhookRows(d, me, false);
   const r = d.db.query("DELETE FROM webhooks WHERE address = ?").run(me);
   return { ok: true, removed: r.changes > 0 };
 }
@@ -391,7 +406,8 @@ function txFor(type: string, m: MilestoneFacts): string | null {
   }
 }
 
-function envelope(d: Deps, e: EventRow): { id: string; body: string } {
+/** The event as a webhook body and a feed entry carry it: one shape, built here only. */
+function envelope(d: Deps, e: EventRow) {
   const task = d.db
     .query<{ summary: string; state: string; deadline_at: number | null }, [string]>("SELECT summary, state, deadline_at FROM tasks WHERE id = ?")
     .get(e.task_id);
@@ -406,10 +422,9 @@ function envelope(d: Deps, e: EventRow): { id: string; body: string } {
           .get(e.task_id, e.idx)
       : null;
   const base = d.config.publicUrl ?? "";
-  const id = `evt_${e.id}`;
-  const payload = {
+  return {
     apiVersion: PAYLOAD_VERSION,
-    id,
+    id: `evt_${e.id}`,
     type: e.type,
     createdAt: e.occurred_at,
     taskId: e.task_id,
@@ -431,7 +446,6 @@ function envelope(d: Deps, e: EventRow): { id: string; body: string } {
       : null,
     url: base ? `${base}/app/#/task/${e.task_id}` : null,
   };
-  return { id, body: JSON.stringify(payload) };
 }
 
 async function post(d: Deps, w: WebhookRow, type: string, id: string, body: string, send: Sender, attempt: number): Promise<SendResult> {
@@ -499,8 +513,19 @@ export async function testWebhook(d: Deps, me: Address, send: Sender): Promise<R
 
 // ---- outbox: read the rows into events ----
 
-const INSERT_EVENT = "INSERT OR IGNORE INTO notify_events (address, type, task_id, idx, ref, occurred_at, next_at)";
-/** Matches the webhook (alias `w`) only when it subscribed to this event type. */
+const INSERT_EVENT = "INSERT INTO notify_events (address, type, task_id, idx, ref, occurred_at, next_at, webhook)";
+/**
+ * Every row is queued once (the unique key); when the webhook also wants a row the feed queued first, the row is handed
+ * to the webhook sender. A row the webhook does not want stays feed-only, and is never touched by the sender.
+ */
+const QUEUED_ONCE = "ON CONFLICT (address, type, task_id, idx, ref) DO UPDATE SET webhook = 1 WHERE webhook = 0 AND excluded.webhook = 1";
+/**
+ * Who events are queued for (alias `w`): each active webhook (`hook` 1, its registration time and event choice) and each
+ * wallet on the feed (`hook` 0, every event type, from its first call). A wallet with both appears twice.
+ */
+const RECIPIENTS = `(SELECT address, created_at, events, 1 AS hook FROM webhooks WHERE active = 1
+  UNION ALL SELECT address, created_at, NULL, 0 FROM event_feeds)`;
+/** Matches the recipient (alias `w`) only when it subscribed to this event type. */
 const subscribes = (type: EventType): string => `(w.events IS NULL OR instr(w.events, '"${type}"') > 0)`;
 /** When review_ending fires for a delivered milestone: REVIEW_LEAD_MAX before the window closes, a quarter of a short one. */
 const REVIEW_ENDING_AT = `(m.review_ends_at - MIN(${REVIEW_LEAD_MAX}, (m.review_ends_at - m.delivered_at) / 4))`;
@@ -514,47 +539,47 @@ const RULING_ENDS_AT = `(m.disputed_at + ${ESCROW_LIMITS.arbiterTimeoutSeconds})
 export function queueEvents(d: Deps): number {
   const now = d.now();
   const since = now - LOOKBACK_SECONDS;
-  const run = (sql: string, ...params: number[]): number => d.db.query(sql).run(...params).changes;
+  const run = (sql: string, ...params: number[]): number => d.db.query(`${sql} ${QUEUED_ONCE}`).run(...params).changes;
   let n = 0;
 
   // ---- things that happened (?1 = since) ----
   // A worker asked for a task: tell the requester.
   n += run(
     `${INSERT_EVENT}
-     SELECT t.requester, 'request.received', r.task_id, -1, r.worker, r.created_at, r.created_at
-     FROM requests r JOIN tasks t ON t.id = r.task_id JOIN webhooks w ON w.address = t.requester AND w.active = 1
+     SELECT t.requester, 'request.received', r.task_id, -1, r.worker, r.created_at, r.created_at, w.hook
+     FROM requests r JOIN tasks t ON t.id = r.task_id JOIN ${RECIPIENTS} w ON w.address = t.requester
      WHERE r.created_at >= MAX(?1, w.created_at) AND ${subscribes("request.received")}`,
     since,
   );
   // The requester approved this worker.
   n += run(
     `${INSERT_EVENT}
-     SELECT t.worker, 'task.approved', t.id, -1, t.worker, t.approved_at, t.approved_at
-     FROM tasks t JOIN webhooks w ON w.address = t.worker AND w.active = 1
+     SELECT t.worker, 'task.approved', t.id, -1, t.worker, t.approved_at, t.approved_at, w.hook
+     FROM tasks t JOIN ${RECIPIENTS} w ON w.address = t.worker
      WHERE t.worker IS NOT NULL AND t.approved_at IS NOT NULL AND t.approved_at >= MAX(?1, w.created_at) AND ${subscribes("task.approved")}`,
     since,
   );
   // Funds locked: the worker can start.
   n += run(
     `${INSERT_EVENT}
-     SELECT t.worker, 'milestone.locked', m.task_id, m.idx, COALESCE(m.agreement_id, ''), m.locked_at, m.locked_at
-     FROM milestones m JOIN tasks t ON t.id = m.task_id JOIN webhooks w ON w.address = t.worker AND w.active = 1
+     SELECT t.worker, 'milestone.locked', m.task_id, m.idx, COALESCE(m.agreement_id, ''), m.locked_at, m.locked_at, w.hook
+     FROM milestones m JOIN tasks t ON t.id = m.task_id JOIN ${RECIPIENTS} w ON w.address = t.worker
      WHERE t.worker IS NOT NULL AND m.locked_at IS NOT NULL AND m.locked_at >= MAX(?1, w.created_at) AND ${subscribes("milestone.locked")}`,
     since,
   );
   // A delivery arrived: tell the requester (one event per receipt, so a redelivery notifies again).
   n += run(
     `${INSERT_EVENT}
-     SELECT t.requester, 'milestone.delivered', m.task_id, m.idx, COALESCE(m.receipt_hash, ''), m.delivered_at, m.delivered_at
-     FROM milestones m JOIN tasks t ON t.id = m.task_id JOIN webhooks w ON w.address = t.requester AND w.active = 1
+     SELECT t.requester, 'milestone.delivered', m.task_id, m.idx, COALESCE(m.receipt_hash, ''), m.delivered_at, m.delivered_at, w.hook
+     FROM milestones m JOIN tasks t ON t.id = m.task_id JOIN ${RECIPIENTS} w ON w.address = t.requester
      WHERE m.delivered_at IS NOT NULL AND m.delivered_at >= MAX(?1, w.created_at) AND ${subscribes("milestone.delivered")}`,
     since,
   );
   // Paid in full: the worker.
   n += run(
     `${INSERT_EVENT}
-     SELECT t.worker, 'milestone.released', m.task_id, m.idx, '', m.released_at, m.released_at
-     FROM milestones m JOIN tasks t ON t.id = m.task_id JOIN webhooks w ON w.address = t.worker AND w.active = 1
+     SELECT t.worker, 'milestone.released', m.task_id, m.idx, '', m.released_at, m.released_at, w.hook
+     FROM milestones m JOIN tasks t ON t.id = m.task_id JOIN ${RECIPIENTS} w ON w.address = t.worker
      WHERE t.worker IS NOT NULL AND m.status = 'released' AND m.released_at >= MAX(?1, w.created_at) AND ${subscribes("milestone.released")}`,
     since,
   );
@@ -562,22 +587,22 @@ export function queueEvents(d: Deps): number {
   for (const who of ["t.requester", "t.worker"]) {
     n += run(
       `${INSERT_EVENT}
-       SELECT ${who}, 'milestone.refunded', m.task_id, m.idx, '', m.refunded_at, m.refunded_at
-       FROM milestones m JOIN tasks t ON t.id = m.task_id JOIN webhooks w ON w.address = ${who} AND w.active = 1
+       SELECT ${who}, 'milestone.refunded', m.task_id, m.idx, '', m.refunded_at, m.refunded_at, w.hook
+       FROM milestones m JOIN tasks t ON t.id = m.task_id JOIN ${RECIPIENTS} w ON w.address = ${who}
        WHERE ${who} IS NOT NULL AND m.status = 'refunded' AND m.refunded_at >= MAX(?1, w.created_at) AND ${subscribes("milestone.refunded")}`,
       since,
     );
     n += run(
       `${INSERT_EVENT}
-       SELECT ${who}, 'milestone.split', m.task_id, m.idx, '', m.split_at, m.split_at
-       FROM milestones m JOIN tasks t ON t.id = m.task_id JOIN webhooks w ON w.address = ${who} AND w.active = 1
+       SELECT ${who}, 'milestone.split', m.task_id, m.idx, '', m.split_at, m.split_at, w.hook
+       FROM milestones m JOIN tasks t ON t.id = m.task_id JOIN ${RECIPIENTS} w ON w.address = ${who}
        WHERE ${who} IS NOT NULL AND m.status = 'split' AND m.split_at >= MAX(?1, w.created_at) AND ${subscribes("milestone.split")}`,
       since,
     );
     n += run(
       `${INSERT_EVENT}
-       SELECT ${who}, 'milestone.disputed', m.task_id, m.idx, '', m.disputed_at, m.disputed_at
-       FROM milestones m JOIN tasks t ON t.id = m.task_id JOIN webhooks w ON w.address = ${who} AND w.active = 1
+       SELECT ${who}, 'milestone.disputed', m.task_id, m.idx, '', m.disputed_at, m.disputed_at, w.hook
+       FROM milestones m JOIN tasks t ON t.id = m.task_id JOIN ${RECIPIENTS} w ON w.address = ${who}
        WHERE ${who} IS NOT NULL AND m.disputed_at IS NOT NULL AND m.disputed_at >= MAX(?1, w.created_at) AND ${subscribes("milestone.disputed")}`,
       since,
     );
@@ -585,8 +610,8 @@ export function queueEvents(d: Deps): number {
   // A dispute opened: the arbiter hears through its own wallet's webhook.
   n += run(
     `${INSERT_EVENT}
-     SELECT m.arbiter, 'milestone.disputed', m.task_id, m.idx, '', m.disputed_at, m.disputed_at
-     FROM milestones m JOIN webhooks w ON w.address = m.arbiter AND w.active = 1
+     SELECT m.arbiter, 'milestone.disputed', m.task_id, m.idx, '', m.disputed_at, m.disputed_at, w.hook
+     FROM milestones m JOIN ${RECIPIENTS} w ON w.address = m.arbiter
      WHERE m.arbiter IS NOT NULL AND m.disputed_at IS NOT NULL AND m.disputed_at >= MAX(?1, w.created_at) AND ${subscribes("milestone.disputed")}`,
     since,
   );
@@ -595,16 +620,16 @@ export function queueEvents(d: Deps): number {
   // The review window is about to close and the requester has not released or disputed (?1 = now).
   n += run(
     `${INSERT_EVENT}
-     SELECT t.requester, 'milestone.review_ending', m.task_id, m.idx, COALESCE(m.receipt_hash, ''), ${REVIEW_ENDING_AT}, ${REVIEW_ENDING_AT}
-     FROM milestones m JOIN tasks t ON t.id = m.task_id JOIN webhooks w ON w.address = t.requester AND w.active = 1
+     SELECT t.requester, 'milestone.review_ending', m.task_id, m.idx, COALESCE(m.receipt_hash, ''), ${REVIEW_ENDING_AT}, ${REVIEW_ENDING_AT}, w.hook
+     FROM milestones m JOIN tasks t ON t.id = m.task_id JOIN ${RECIPIENTS} w ON w.address = t.requester
      WHERE m.status = 'delivered' AND m.review_ends_at > ?1 AND ${REVIEW_ENDING_AT} <= ?1 AND ${subscribes("milestone.review_ending")}`,
     now,
   );
   // The review window closed on a delivered milestone: the worker can claim it (?1 = now, ?2 = since).
   n += run(
     `${INSERT_EVENT}
-     SELECT t.worker, 'milestone.claimable', m.task_id, m.idx, COALESCE(m.receipt_hash, ''), m.review_ends_at, m.review_ends_at
-     FROM milestones m JOIN tasks t ON t.id = m.task_id JOIN webhooks w ON w.address = t.worker AND w.active = 1
+     SELECT t.worker, 'milestone.claimable', m.task_id, m.idx, COALESCE(m.receipt_hash, ''), m.review_ends_at, m.review_ends_at, w.hook
+     FROM milestones m JOIN tasks t ON t.id = m.task_id JOIN ${RECIPIENTS} w ON w.address = t.worker
      WHERE t.worker IS NOT NULL AND m.status = 'delivered' AND m.review_ends_at <= ?1 AND m.review_ends_at >= ?2 AND ${subscribes("milestone.claimable")}`,
     now,
     since,
@@ -612,8 +637,8 @@ export function queueEvents(d: Deps): number {
   // The deadline passed with funds locked and nothing delivered: the requester can refund (?1 = now, ?2 = since).
   n += run(
     `${INSERT_EVENT}
-     SELECT t.requester, 'milestone.refundable', m.task_id, m.idx, '', t.deadline_at, t.deadline_at
-     FROM milestones m JOIN tasks t ON t.id = m.task_id JOIN webhooks w ON w.address = t.requester AND w.active = 1
+     SELECT t.requester, 'milestone.refundable', m.task_id, m.idx, '', t.deadline_at, t.deadline_at, w.hook
+     FROM milestones m JOIN tasks t ON t.id = m.task_id JOIN ${RECIPIENTS} w ON w.address = t.requester
      WHERE m.status = 'locked' AND t.deadline_at <= ?1 AND t.deadline_at >= ?2 AND ${subscribes("milestone.refundable")}`,
     now,
     since,
@@ -621,29 +646,36 @@ export function queueEvents(d: Deps): number {
   // The arbiter's ruling window closes within RULING_LEAD (after it only the default split is left) (?1 = now).
   n += run(
     `${INSERT_EVENT}
-     SELECT m.arbiter, 'milestone.ruling_due', m.task_id, m.idx, '', ${RULING_ENDS_AT} - ${RULING_LEAD}, ${RULING_ENDS_AT} - ${RULING_LEAD}
-     FROM milestones m JOIN webhooks w ON w.address = m.arbiter AND w.active = 1
+     SELECT m.arbiter, 'milestone.ruling_due', m.task_id, m.idx, '', ${RULING_ENDS_AT} - ${RULING_LEAD}, ${RULING_ENDS_AT} - ${RULING_LEAD}, w.hook
+     FROM milestones m JOIN ${RECIPIENTS} w ON w.address = m.arbiter
      WHERE m.status = 'disputed' AND m.arbiter IS NOT NULL AND ${RULING_ENDS_AT} > ?1 AND ${RULING_ENDS_AT} - ${RULING_LEAD} <= ?1 AND ${subscribes("milestone.ruling_due")}`,
     now,
   );
   // Funds are locked and the deadline is near: the worker (?1 = now). The lead is a quarter of the task's window, at most DEADLINE_LEAD_MAX.
   n += run(
     `${INSERT_EVENT}
-     SELECT t.worker, 'task.deadline_near', t.id, -1, '', t.deadline_at - MIN(${DEADLINE_LEAD_MAX}, t.deadline_hours * 900), t.deadline_at - MIN(${DEADLINE_LEAD_MAX}, t.deadline_hours * 900)
-     FROM tasks t JOIN webhooks w ON w.address = t.worker AND w.active = 1
+     SELECT t.worker, 'task.deadline_near', t.id, -1, '', t.deadline_at - MIN(${DEADLINE_LEAD_MAX}, t.deadline_hours * 900), t.deadline_at - MIN(${DEADLINE_LEAD_MAX}, t.deadline_hours * 900), w.hook
+     FROM tasks t JOIN ${RECIPIENTS} w ON w.address = t.worker
      WHERE t.worker IS NOT NULL AND t.deadline_at > ?1 AND t.deadline_at - MIN(${DEADLINE_LEAD_MAX}, t.deadline_hours * 900) <= ?1
        AND EXISTS (SELECT 1 FROM milestones m WHERE m.task_id = t.id AND m.status = 'locked') AND ${subscribes("task.deadline_near")}`,
     now,
   );
 
-  // Housekeeping: delivered or abandoned events are kept 30 days for the sender's own debugging, then dropped.
+  // Housekeeping: delivered or abandoned events are kept 30 days for the sender's own debugging, then dropped. A feed
+  // nobody has read for 30 days is dropped with the feed-only rows it had; other feed-only rows go after 30 days.
   d.db.query("DELETE FROM notify_events WHERE (delivered_at IS NOT NULL OR failed_at IS NOT NULL) AND occurred_at < ?").run(now - 30 * 86400);
+  d.db.query("DELETE FROM event_feeds WHERE last_read_at < ?").run(now - FEED_IDLE_SECONDS);
+  d.db
+    .query("DELETE FROM notify_events WHERE webhook = 0 AND (occurred_at < ?1 OR address NOT IN (SELECT address FROM event_feeds))")
+    .run(now - 30 * 86400);
   return n;
 }
 
 /** One due event: build it, send it, record what came back. Returns whether the endpoint accepted it. */
 async function deliverOne(d: Deps, send: Sender, e: EventRow, w: WebhookRow): Promise<boolean> {
-  const { id, body } = envelope(d, e);
+  const payload = envelope(d, e);
+  const { id } = payload;
+  const body = JSON.stringify(payload);
   const attempts = e.attempts + 1;
   const r = await post(d, w, e.type, id, body, send, attempts);
   const status = "status" in r ? r.status : null;
@@ -679,7 +711,7 @@ export async function deliverDue(d: Deps, send: Sender): Promise<number> {
       `SELECT * FROM (
          SELECT e.*, ROW_NUMBER() OVER (PARTITION BY e.address ORDER BY e.next_at, e.id) AS rn
          FROM notify_events e JOIN webhooks w ON w.address = e.address AND w.active = 1
-         WHERE e.delivered_at IS NULL AND e.failed_at IS NULL AND e.next_at <= ?1
+         WHERE e.webhook = 1 AND e.delivered_at IS NULL AND e.failed_at IS NULL AND e.next_at <= ?1
        ) WHERE rn <= ?3 ORDER BY next_at, id LIMIT ?2`,
     )
     .all(now, BATCH, PER_ENDPOINT_PER_PASS);
@@ -741,7 +773,7 @@ export function listDeliveries(d: Deps, me: Address, url: URL): Record<string, u
     .query<DeliveryRow, [string, number | null, string | null, number]>(
       `SELECT id, type, task_id, idx, occurred_at, attempts, next_at, delivered_at, failed_at, last_error, last_status, last_attempt_at
        FROM notify_events
-       WHERE address = ?1 AND (?2 IS NULL OR id < ?2)
+       WHERE address = ?1 AND webhook = 1 AND (?2 IS NULL OR id < ?2)
          AND CASE ?3 WHEN 'delivered' THEN delivered_at IS NOT NULL
                      WHEN 'failed' THEN failed_at IS NOT NULL
                      WHEN 'pending' THEN delivered_at IS NULL AND failed_at IS NULL
@@ -779,19 +811,75 @@ export function redeliver(d: Deps, me: Address, body: Record<string, unknown>): 
   if (!w) throw notFound("no webhook is registered for this wallet");
   if (w.active !== 1) throw conflict("the webhook is switched off: register it again (the same URL keeps its history), then redeliver");
   const r = d.db
-    .query("UPDATE notify_events SET delivered_at = NULL, failed_at = NULL, attempts = 0, next_at = ?3, last_error = NULL WHERE id = ?1 AND address = ?2")
+    .query("UPDATE notify_events SET delivered_at = NULL, failed_at = NULL, attempts = 0, next_at = ?3, last_error = NULL WHERE id = ?1 AND address = ?2 AND webhook = 1")
     .run(Number(m[1]), me, d.now());
   if (r.changes === 0) throw notFound("no such event for this wallet (events are kept 30 days)");
   return { ok: true, id: body.id, queued: true };
 }
 
+// ---- pull feed ----
+
+/** A feed cursor is an outbox row id; clients treat it as opaque. */
+const CURSOR = /^\d{1,15}$/;
+
+/** An integer query parameter within [min, max]; `fallback` when absent. */
+function intParam(url: URL, name: string, fallback: number, min: number, max: number): number {
+  const raw = url.searchParams.get(name);
+  if (raw === null) return fallback;
+  const v = Number(raw);
+  if (raw.trim() === "" || !Number.isInteger(v) || v < min || v > max) throw bad(`${name} must be an integer ${min}–${max}`);
+  return v;
+}
+
+/** Sleeps `ms`, or until `signal` aborts, whichever is first. */
+function pause(ms: number, signal: AbortSignal): Promise<void> {
+  const { promise, resolve } = Promise.withResolvers<void>();
+  const done = (): void => {
+    clearTimeout(timer);
+    signal.removeEventListener("abort", done);
+    resolve();
+  };
+  const timer = setTimeout(done, ms);
+  signal.addEventListener("abort", done);
+  return promise;
+}
+
+/**
+ * `GET /api/events`: the caller's events after the cursor `after`, oldest first, in the exact shape a webhook body has.
+ * `next` is the id of the last event returned, or `after` again when nothing is new, so the server keeps no read position.
+ * The first call puts the wallet on the feed (queueing starts then, nothing older is back-filled). With `wait` the call
+ * holds, looking at the database every second, until something newer than `after` exists, the deadline passes or `signal`
+ * aborts. The feed carries every event type; the webhook's event choice does not apply.
+ */
+export async function pullEvents(d: Deps, me: Address, url: URL, signal: AbortSignal): Promise<{ events: WebhookEvent[]; next: string }> {
+  const afterParam = url.searchParams.get("after");
+  if (afterParam !== null && !CURSOR.test(afterParam)) throw bad("after must be the next cursor of an earlier response");
+  const after = afterParam ?? "0";
+  const limit = intParam(url, "limit", FEED_DEFAULT_LIMIT, 1, FEED_MAX_LIMIT);
+  const wait = intParam(url, "wait", 0, 0, FEED_MAX_WAIT_SECONDS);
+  const at = d.now();
+  d.db
+    .query("INSERT INTO event_feeds (address, created_at, last_read_at) VALUES (?1, ?2, ?2) ON CONFLICT (address) DO UPDATE SET last_read_at = ?2")
+    .run(me, at);
+  const deadline = Date.now() + wait * 1000;
+  const page = d.db.query<EventRow, [string, number, number]>("SELECT * FROM notify_events WHERE address = ?1 AND id > ?2 ORDER BY id LIMIT ?3");
+  for (;;) {
+    const rows = page.all(me, Number(after), limit);
+    // The database columns are plain text; the writers above only store the values `WebhookEvent` lists.
+    if (rows.length > 0) return { events: rows.map((e) => envelope(d, e) as WebhookEvent), next: String(rows[rows.length - 1]!.id) };
+    const left = deadline - Date.now();
+    if (left <= 0 || signal.aborted) return { events: [], next: after };
+    await pause(Math.min(FEED_POLL_MS, left), signal);
+  }
+}
+
 /**
  * One pass over the outbox: queue what the rows say happened, send what is due. Never throws: a notification problem must
- * not stall chain sync. Does nothing, and costs one query, while no webhook is switched on.
+ * not stall chain sync. Does nothing, and costs one query, while no webhook is switched on and nobody uses the feed.
  */
 export async function notifySweep(d: Deps, send: Sender): Promise<void> {
   try {
-    if (!d.db.query("SELECT 1 FROM webhooks WHERE active = 1 LIMIT 1").get()) return;
+    if (!d.db.query("SELECT 1 FROM webhooks WHERE active = 1 UNION ALL SELECT 1 FROM event_feeds LIMIT 1").get()) return;
     queueEvents(d);
     await deliverDue(d, send);
   } catch (err) {

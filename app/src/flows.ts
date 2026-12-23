@@ -6,6 +6,7 @@ import {
   PILOT,
   X402_VERSION,
   checkBriefAgainstTask,
+  checkKeyBinding,
   checkLockOffer,
   commitmentOf,
   decodePaymentRequired,
@@ -45,7 +46,7 @@ import {
 import { getAddress, zeroHash } from "viem";
 import { api, errorOf } from "./api.ts";
 import { cfg, sameAddr, setState, state, subscribe } from "./state.ts";
-import { sealingKeys, signer } from "./wallet.ts";
+import { keyBinding, sealingKeys, signer } from "./wallet.ts";
 import { ensurePins, type Pins } from "./pins.ts";
 import { nowSec, shortAddr } from "./format.ts";
 import { InputError } from "./ui.ts";
@@ -107,6 +108,7 @@ export async function openBrief(d: TaskDetail): Promise<{ brief: Brief; text: st
 /** Re-seals the (verified) brief to the worker's key and approves them. */
 export async function approve(d: TaskDetail, req: TaskRequest): Promise<void> {
   const { text } = await openBrief(d);
+  await checkKeyBinding("The agent", req.worker, req.workerKey, req.workerKeyPq, req.workerKeySig);
   const box = sealTo(text, { pub: req.workerKey, pqPub: req.workerKeyPq ?? undefined });
   await api.approve(d.task.id, req.worker, box);
   localStorage.setItem(approvedKey(d.task.id), getAddress(req.worker));
@@ -258,6 +260,7 @@ export async function deliver(d: TaskDetail, index: number, input: DeliverInput)
   // The escrow accepts each receipt hash once per agreement, so a byte-identical redelivery can never land.
   if (m.receipt && receiptHashOf(m.receipt).toLowerCase() === receiptHash.toLowerCase())
     throw new Error("This is identical to your last delivery (same content, receipt note and verifier). The escrow accepts each receipt only once — change the notes, files, links or receipt note, then deliver again.");
+  await checkKeyBinding("The requester", d.task.requester, d.task.requesterKey, d.task.requesterKeyPq, d.task.requesterKeySig);
   const box = sealTo(bytes, { pub: d.task.requesterKey, pqPub: d.task.requesterKeyPq ?? undefined });
   checkBoxSize(box, "delivery");
   const pins = await ensurePins();
@@ -370,9 +373,10 @@ export type DisputeEvidence = RequesterEvidence | WorkerEvidence;
 export const REASON_MAX = 500;
 
 /** Both sealing keys of the arbiter, or a plain reason why a dispute cannot be opened yet. */
-export function arbiterRecipient(): { pub: Hex; pqPub?: Hex } {
+export async function arbiterRecipient(): Promise<{ pub: Hex; pqPub?: Hex }> {
   const c = cfg();
   if (!c.arbiterKey) throw new Error("The arbiter has not registered sealing keys yet, so evidence cannot be sealed to them.");
+  await checkKeyBinding("The arbiter", c.arbiter, c.arbiterKey, c.arbiterKeyPq, c.arbiterKeySig);
   return { pub: c.arbiterKey, pqPub: c.arbiterKeyPq ?? undefined };
 }
 
@@ -386,7 +390,7 @@ export interface DisputePrep {
 export async function prepareDispute(d: TaskDetail, index: number): Promise<DisputePrep> {
   const m = d.task.milestones[index];
   if (!m?.agreementId || m.status !== "delivered" || !m.receipt) throw new Error("Only a delivered milestone inside its review window can be disputed.");
-  arbiterRecipient();
+  await arbiterRecipient();
   const { brief } = await openBrief(d);
   const opened = await openDeliveries(d);
   const match = opened.find((o) => o.box.milestone === index && o.matchesReceipt && o.delivery && o.hash);
@@ -410,7 +414,7 @@ export async function submitDispute(d: TaskDetail, index: number, prep: DisputeP
     artifactHash: prep.artifactHash,
     delivery: prep.delivery,
   };
-  const box = sealTo(JSON.stringify(evidence), arbiterRecipient());
+  const box = sealTo(JSON.stringify(evidence), await arbiterRecipient());
   checkBoxSize(box, "evidence");
   const pins = await ensurePins();
   const { client, address } = await signer();
@@ -439,7 +443,7 @@ export async function respondToDispute(d: TaskDetail, index: number, input: Resp
     brief,
     artifacts: input.urls.map((u) => ({ name: u, mime: "text/uri-list", url: u, sha256: sha256Hex(u) })),
   };
-  const box = sealTo(JSON.stringify(evidence), arbiterRecipient());
+  const box = sealTo(JSON.stringify(evidence), await arbiterRecipient());
   checkBoxSize(box, "response");
   await api.respond(d.task.id, index, box);
 }
@@ -464,8 +468,10 @@ export async function registerArbiterKeys(): Promise<"registered" | "unlocked"> 
   const keys = await sealingKeys();
   const c = cfg();
   const same = keys.x25519.pub.toLowerCase() === c.arbiterKey?.toLowerCase() && keys.pq.publicKey.toLowerCase() === c.arbiterKeyPq?.toLowerCase();
-  if (same) return "unlocked";
-  await api.arbiterKey(keys.x25519.pub, keys.pq.publicKey);
+  const binding = await keyBinding();
+  // Keys registered before signatures existed are published again, now with the wallet's signature (the endpoint is idempotent for the same keys).
+  if (same && (c.arbiterKeySig || !binding)) return "unlocked";
+  await api.arbiterKey(keys.x25519.pub, keys.pq.publicKey, binding);
   const config = await api.config();
   keysRegisteredHere = true; // before the config lands, so views that repaint on it can already show the confirmation
   setState({ config });

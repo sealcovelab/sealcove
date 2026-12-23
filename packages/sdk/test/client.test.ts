@@ -56,6 +56,14 @@ interface Tamper {
   payee?: Address;
   arbiter?: Address;
   reviewWindow?: number;
+  /** Requests are served to the requester with another key under the worker's original signature. */
+  workerKey?: { key: Hex; keyPq: Hex | null };
+  /** The task is served to the worker with another requester key under the requester's original signature. */
+  requesterKey?: { key: Hex; keyPq: Hex | null };
+  /** `/api/config` serves another arbiter key under the arbiter's original signature. */
+  arbiterKey?: { key: Hex; keyPq: Hex | null };
+  /** The server forgets every key signature (an older server, or one hiding them). */
+  dropKeySigs?: boolean;
 }
 
 interface FakeOptions {
@@ -77,7 +85,7 @@ function fakeServer(o: FakeOptions = {}) {
   const tasks = new Map<string, Rec>();
   const paymentHeaders: string[] = [];
   const calls: { path: string; body: Record<string, unknown>; auth: string | null }[] = [];
-  let arbiterKeys: { key: Hex; keyPq: Hex } | null = null;
+  let arbiterKeys: { key: Hex; keyPq: Hex; keySig: Hex | null } | null = null;
   const json = (status: number, body: unknown, headers: Record<string, string> = {}) =>
     new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...headers } });
 
@@ -90,8 +98,9 @@ function fakeServer(o: FakeOptions = {}) {
       escrow: ESCROW,
       arbiter: o.configArbiter ?? ARBITER,
       verifier: VERIFIER,
-      arbiterKey: arbiterKeys?.key ?? null,
-      arbiterKeyPq: arbiterKeys?.keyPq ?? null,
+      arbiterKey: o.tamper?.arbiterKey?.key ?? arbiterKeys?.key ?? null,
+      arbiterKeyPq: o.tamper?.arbiterKey ? o.tamper.arbiterKey.keyPq : (arbiterKeys?.keyPq ?? null),
+      arbiterKeySig: o.tamper?.dropKeySigs ? null : (arbiterKeys?.keySig ?? null),
     }) as unknown as AppConfig;
 
   const handler = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
@@ -127,7 +136,7 @@ function fakeServer(o: FakeOptions = {}) {
     if (!me) return json(401, { error: "not signed in" });
     if (p === "/api/arbiter/key") {
       if (me !== ARBITER) return json(403, { error: "not the arbiter" });
-      arbiterKeys = { key: body.key, keyPq: body.keyPq };
+      arbiterKeys = { key: body.key, keyPq: body.keyPq, keySig: body.keySig ?? null };
       return json(200, { ok: true });
     }
     if (p === "/api/arbiter/cases") {
@@ -149,7 +158,8 @@ function fakeServer(o: FakeOptions = {}) {
       }));
       const task: PublicTask = {
         id, state: "open", category: body.category, summary: body.summary, requester: me, requesterKey: body.requesterKey,
-        requesterKeyPq: body.requesterKeyPq ?? null, worker: null, workerKey: null, workerKeyPq: null, workerAgentId: null,
+        requesterKeyPq: body.requesterKeyPq ?? null, requesterKeySig: body.requesterKeySig ?? null, worker: null, workerKey: null,
+        workerKeyPq: null, workerKeySig: null, workerAgentId: null,
         bountyUsdg: "5", deadlineHours: body.deadlineHours, reviewWindowHours: body.reviewWindowHours, autoRelease: body.autoRelease,
         deadlineAt: null, commitment: body.commitment, termsHash: termsHashOf(body.commitment), milestones, requests: 0, teamTest: false, createdAt: 0, updatedAt: 0,
       };
@@ -166,10 +176,25 @@ function fakeServer(o: FakeOptions = {}) {
       const boxes = rec.boxes.filter((b) =>
         role === "requester" ? b.kind === "brief-requester" || b.kind === "delivery" : role === "worker" && b.kind === "brief-worker",
       );
-      return json(200, { task: t, role, boxes, requests: role === "requester" ? rec.requests : [] });
+      const wk = o.tamper?.workerKey;
+      const rk = o.tamper?.requesterKey;
+      const requests = rec.requests.map((r) => ({
+        ...r,
+        ...(wk ? { workerKey: wk.key, workerKeyPq: wk.keyPq } : {}),
+        ...(o.tamper?.dropKeySigs ? { workerKeySig: null } : {}),
+      }));
+      const served: PublicTask = {
+        ...t,
+        ...(rk && role === "worker" ? { requesterKey: rk.key, requesterKeyPq: rk.keyPq } : {}),
+        ...(o.tamper?.dropKeySigs ? { requesterKeySig: null, workerKeySig: null } : {}),
+      };
+      return json(200, { task: served, role, boxes, requests: role === "requester" ? requests : [] });
     }
     if (rest === "/request") {
-      rec.requests.push({ worker: me, workerKey: body.workerKey, workerKeyPq: body.workerKeyPq ?? null, agentId: body.agentId ?? null, pitch: body.pitch, createdAt: 0 });
+      rec.requests.push({
+        worker: me, workerKey: body.workerKey, workerKeyPq: body.workerKeyPq ?? null, workerKeySig: body.workerKeySig ?? null,
+        agentId: body.agentId ?? null, pitch: body.pitch, createdAt: 0,
+      });
       return json(200, { task: t });
     }
     const verifierOf = () => (t.autoRelease ? VERIFIER : ZERO_ADDRESS);
@@ -185,6 +210,7 @@ function fakeServer(o: FakeOptions = {}) {
       t.worker = o.tamper?.approvedWorker ?? req.worker;
       t.workerKey = req.workerKey;
       t.workerKeyPq = req.workerKeyPq;
+      t.workerKeySig = req.workerKeySig;
       t.deadlineAt = Math.floor(Date.now() / 1000) + t.deadlineHours * 3600;
       for (const ms of t.milestones) {
         ms.salt = randomHex(32);
@@ -393,6 +419,92 @@ describe("SealCoveClient lock guard", () => {
     // @ts-expect-error arbiter missing on purpose
     const bad = () => new SealCoveClient({ baseUrl: BASE, fetch: server.fetch, account: privateKeyToAccount(REQUESTER_KEY), expect: { escrow: ESCROW, usdg: USDG.address, chainId: CHAIN_ID } });
     expect(bad).toThrow(/arbiter/);
+  });
+});
+
+describe("sealing-key signatures", () => {
+  const stranger = deriveSealingKeys("0x" + "11".repeat(65) as Hex, OTHER);
+
+  test("honest keys carry the owner's signature, and the arbiter's keys are served signed", async () => {
+    const { server, arbiter, requester, worker, task } = await setup();
+    await arbiter.registerArbiterKeys();
+    expect(task.requesterKeySig).toBe(await requester.keyBinding());
+    const req = (await requester.getTask(task.id)).requests[0]!;
+    expect(req.workerKeySig).toBe(await worker.keyBinding());
+    expect(server.calls.find((c) => c.path === "/api/arbiter/key")!.body.keySig).toBe(await arbiter.keyBinding());
+  });
+
+  test("a server that swaps the worker's key is caught before the brief is sealed, and nothing is approved", async () => {
+    const server = fakeServer({ tamper: { workerKey: { key: stranger.x25519.pub, keyPq: stranger.pq.publicKey } } });
+    const { requester, worker } = clients(server);
+    const { task } = await requester.postTask({
+      summary: "Fake task", category: "code", spec: "secret spec", acceptance: "tests pass", verifier: null,
+      milestones: [{ title: "a", amountUsdg: "3" }], deadlineHours: 24,
+    });
+    await worker.requestTask(task.id, "pick me");
+    await expect(requester.approve(task.id, worker.address)).rejects.toThrow(/do not match the signature of their wallet/);
+    expect(server.calls.some((c) => c.path.endsWith("/approve"))).toBe(false);
+  });
+
+  test("dropping the post-quantum key from a signed binding is a mismatch, not a downgrade", async () => {
+    // Same X25519 key, PQ key removed by the server: the signature covers both, so the downgrade is detected.
+    const worker = new SealCoveClient({ baseUrl: BASE, fetch: fakeServer().fetch, account: privateKeyToAccount(WORKER_KEY), expect: pins });
+    const server = fakeServer({ tamper: { workerKey: { key: (await worker.sealingKeys()).x25519.pub, keyPq: null } } });
+    const c = clients(server);
+    const { task } = await c.requester.postTask({
+      summary: "Fake task", category: "code", spec: "secret spec", acceptance: "tests pass", verifier: null,
+      milestones: [{ title: "a", amountUsdg: "3" }], deadlineHours: 24,
+    });
+    await c.worker.requestTask(task.id, "pick me");
+    await expect(c.requester.approve(task.id, c.worker.address)).rejects.toThrow(/do not match the signature of their wallet/);
+    expect(server.calls.some((x) => x.path.endsWith("/approve"))).toBe(false);
+  });
+
+  test("a server that swaps the requester's key is caught when the worker delivers", async () => {
+    // The task is served to the worker with another requester key under the requester's original signature.
+    const server = fakeServer({ tamper: { requesterKey: { key: stranger.x25519.pub, keyPq: stranger.pq.publicKey } } });
+    const c = clients(server);
+    const { task } = await c.requester.postTask({
+      summary: "Fake task", category: "code", spec: "secret spec", acceptance: "tests pass", verifier: null,
+      milestones: [{ title: "a", amountUsdg: "3" }], deadlineHours: 24,
+    });
+    await c.worker.requestTask(task.id, "pick me");
+    await c.requester.approve(task.id, c.worker.address);
+    await c.requester.lockAll(task.id);
+    await expect(c.worker.deliver(task.id, 0, deliverInput)).rejects.toThrow(/do not match the signature of their wallet/);
+    expect(server.calls.some((c2) => c2.path.endsWith("/deliver"))).toBe(false);
+  });
+
+  test("a swapped arbiter key stops a dispute from being sealed", async () => {
+    const server = fakeServer({ tamper: { arbiterKey: { key: stranger.x25519.pub, keyPq: stranger.pq.publicKey } } });
+    const c = clients(server);
+    await c.arbiter.registerArbiterKeys();
+    const { task } = await c.requester.postTask({
+      summary: "Fake task", category: "code", spec: "secret spec", acceptance: "tests pass", verifier: null,
+      milestones: [{ title: "a", amountUsdg: "3" }], deadlineHours: 24,
+    });
+    await c.worker.requestTask(task.id, "pick me");
+    await c.requester.approve(task.id, c.worker.address);
+    await c.requester.lockAll(task.id);
+    await c.worker.deliver(task.id, 0, deliverInput);
+    await expect(c.requester.dispute(task.id, 0, { reason: "tests do not pass" })).rejects.toThrow(/do not match the signature of their wallet/);
+    expect(server.calls.some((x) => x.path.endsWith("/dispute"))).toBe(false);
+  });
+
+  test("an unsigned counterparty is accepted by default and refused with requireKeyBinding", async () => {
+    const server = fakeServer({ tamper: { dropKeySigs: true } });
+    const opts = { baseUrl: BASE, fetch: server.fetch, expect: pins };
+    const lenient = new SealCoveClient({ ...opts, account: privateKeyToAccount(REQUESTER_KEY) });
+    const strict = new SealCoveClient({ ...opts, account: privateKeyToAccount(REQUESTER_KEY), requireKeyBinding: true });
+    const worker = new SealCoveClient({ ...opts, account: privateKeyToAccount(WORKER_KEY) });
+    const input = {
+      summary: "Fake task", category: "code" as const, spec: "secret spec", acceptance: "tests pass", verifier: null,
+      milestones: [{ title: "a", amountUsdg: "3" }], deadlineHours: 24,
+    };
+    const { task } = await lenient.postTask(input);
+    await worker.requestTask(task.id, "pick me");
+    await expect(strict.approve(task.id, worker.address)).rejects.toThrow(/has not signed its sealing keys/);
+    expect((await lenient.approve(task.id, worker.address)).worker).toBe(worker.address);
   });
 });
 
@@ -798,6 +910,67 @@ describe("holder vote", () => {
     const off = voteServer(null);
     expect(await off.client.isHolder()).toBe(false);
     expect(off.seen.some((s) => s.path === "/api/vote")).toBe(false);
+  });
+});
+
+describe("event feed", () => {
+  type Step = { status: number; body: unknown };
+  function feedServer(steps: Step[]) {
+    const seen: { search: string; auth: string | null; aborted: boolean }[] = [];
+    const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input));
+      const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+      if (url.pathname === "/api/auth/nonce") return json({ nonce: "a1b2c3d4e5f6g7h8" });
+      if (url.pathname === "/api/auth/verify") return json({ address: privateKeyToAccount(REQUESTER_KEY).address, token: "t0k" });
+      if (url.pathname !== "/api/events") return json({ error: "no such API route" }, 404);
+      seen.push({ search: url.search, auth: new Headers(init?.headers).get("authorization"), aborted: init?.signal?.aborted ?? false });
+      const step = steps.shift() ?? { status: 200, body: { events: [], next: "0" } };
+      return json(step.body, step.status);
+    }) as typeof fetch;
+    const client = new SealCoveClient({ baseUrl: BASE, fetch: fetchImpl, account: privateKeyToAccount(REQUESTER_KEY), expect: pins });
+    return { client, seen };
+  }
+  const ev = (n: number) => ({ id: `evt_${n}`, type: "task.approved" });
+
+  test("events builds the query from what is given and returns the page as is", async () => {
+    const { client, seen } = feedServer([{ status: 200, body: { events: [ev(1)], next: "1" } }, { status: 200, body: { events: [], next: "1" } }]);
+    expect<unknown>(await client.events()).toEqual({ events: [ev(1)], next: "1" });
+    await client.events({ after: "1", limit: 20, wait: 5 });
+    expect(seen.map((s) => s.search)).toEqual(["", "?after=1&limit=20&wait=5"]);
+    expect(seen.every((s) => s.auth === "Bearer t0k")).toBe(true);
+  });
+
+  test("watchEvents yields each event once, in order, resuming from the server's cursor, and stops on abort", async () => {
+    const { client, seen } = feedServer([
+      { status: 200, body: { events: [ev(1), ev(2)], next: "2" } },
+      { status: 200, body: { events: [], next: "2" } }, // a wait that timed out
+      { status: 200, body: { events: [ev(3)], next: "3" } },
+    ]);
+    const stop = new AbortController();
+    const got: string[] = [];
+    for await (const e of client.watchEvents({ after: "0", signal: stop.signal })) {
+      got.push(e.id);
+      if (e.id === "evt_3") stop.abort();
+    }
+    expect(got).toEqual(["evt_1", "evt_2", "evt_3"]);
+    expect(seen.map((s) => s.search)).toEqual(["?after=0&wait=25", "?after=2&wait=25", "?after=2&wait=25"]);
+  });
+
+  test("watchEvents rides out a 503 with the same cursor, but a refused cursor ends it with the error", async () => {
+    const { client, seen } = feedServer([
+      { status: 200, body: { events: [ev(5)], next: "5" } },
+      { status: 503, body: { error: "the server is restarting" } },
+      { status: 200, body: { events: [ev(6)], next: "6" } },
+      { status: 400, body: { error: "after must be the next cursor of an earlier response" } },
+    ]);
+    const got: string[] = [];
+    const err = await (async () => {
+      for await (const e of client.watchEvents()) got.push(e.id);
+    })().catch((e: unknown) => e);
+    if (!(err instanceof SealCoveError)) throw err;
+    expect(err.status).toBe(400);
+    expect(got).toEqual(["evt_5", "evt_6"]);
+    expect(seen.map((s) => s.search)).toEqual(["?wait=25", "?after=5&wait=25", "?after=5&wait=25", "?after=6&wait=25"]);
   });
 });
 

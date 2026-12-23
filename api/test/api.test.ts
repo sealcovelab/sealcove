@@ -20,6 +20,7 @@ import {
   deriveSealingKeys,
   disputeTypedData,
   encodePaymentHeader,
+  keyBindingTypedData,
   formatUsdg,
   newSalt,
   openBoxAnyText,
@@ -46,10 +47,10 @@ import {
 } from "@sealcove/core";
 import { createApp, type App } from "../src/app.ts";
 import { SIWE_STATEMENT } from "../src/auth.ts";
-import { ATTESTATION_VALIDITY_SECONDS } from "../src/chain.ts";
+import { ATTESTATION_VALIDITY_SECONDS, ChainError } from "../src/chain.ts";
 import type { ServerConfig } from "../src/config.ts";
 import { openDb } from "../src/db.ts";
-import { DEFAULT_LIMITS, type Limits } from "../src/limits.ts";
+import { DEFAULT_LIMITS, holderLimits, limitsFromEnv, type Limits } from "../src/limits.ts";
 import { FakeChain, TEST_WEBHOOK_KEY } from "./fake-chain.ts";
 
 const anvil = (i: number): Hex => toHex(mnemonicToAccount("test test test test test test test test test test test junk", { addressIndex: i }).getHdKey().privateKey!);
@@ -570,7 +571,7 @@ describe("posting and requesting", () => {
     expect((await call("POST", path, { token: w.token, body: { workerKey: w.keys.x25519.pub } })).status).toBe(409);
     const detail: TaskDetail = (await call("GET", `/api/tasks/${posted.task.id}`, { token: r.token })).json;
     expect(detail.requests).toEqual([
-      { worker: w.account.address, workerKey: w.keys.x25519.pub, workerKeyPq: w.keys.pq.publicKey, agentId: "4245", pitch: "ok", createdAt: now },
+      { worker: w.account.address, workerKey: w.keys.x25519.pub, workerKeyPq: w.keys.pq.publicKey, workerKeySig: null, agentId: "4245", pitch: "ok", createdAt: now },
     ]);
   });
 
@@ -790,9 +791,50 @@ describe("review window: dispute, respond, arbiter, claim", () => {
     expect((await call("POST", "/api/arbiter/key", { body })).status).toBe(401);
     expect((await call("POST", "/api/arbiter/key", { token: stranger.token, body })).status).toBe(403);
     expect((await call("POST", "/api/arbiter/key", { token: arbiter.token, body: { key: body.key, keyPq: "0x12" } })).status).toBe(400);
-    expect((await call("POST", "/api/arbiter/key", { token: arbiter.token, body })).json).toEqual({ arbiter: config.arbiter, ...body });
+    expect((await call("POST", "/api/arbiter/key", { token: arbiter.token, body })).json).toEqual({ arbiter: config.arbiter, ...body, keySig: null });
     const cfg = (await call("GET", "/api/config")).json;
-    expect(cfg).toMatchObject({ arbiter: config.arbiter, verifier: config.verifier, arbiterKey: body.key, arbiterKeyPq: body.keyPq });
+    expect(cfg).toMatchObject({ arbiter: config.arbiter, verifier: config.verifier, arbiterKey: body.key, arbiterKeyPq: body.keyPq, arbiterKeySig: null });
+  });
+
+  test("key signatures: kept and served when they verify, refused when they do not, optional when absent", async () => {
+    const sign = (a: Actor, pq: Hex | null = a.keys.pq.publicKey) =>
+      a.account.signTypedData(keyBindingTypedData(a.account.address, a.keys.x25519.pub, pq));
+    const r = await fresh();
+    const w = await fresh();
+    const brief = makeBrief(["1"]);
+
+    // A signature that is not the owner's over exactly these keys never reaches the database.
+    for (const bad of [await sign(w), await sign(r, null), "0x12"]) {
+      expect((await call("POST", "/api/tasks", { token: r.token, body: postBody(r, brief, { requesterKeySig: bad }) })).status).toBe(400);
+    }
+    expect((await postTask(r, brief)).task.requesterKeySig).toBeNull(); // unsigned stays allowed
+    const rSig = await sign(r);
+    const posted = await postTask(r, brief, { requesterKeySig: rSig });
+    expect(posted.task.requesterKeySig).toBe(rSig);
+
+    const path = `/api/tasks/${posted.task.id}/request`;
+    const keys = { workerKey: w.keys.x25519.pub, workerKeyPq: w.keys.pq.publicKey };
+    expect((await call("POST", path, { token: w.token, body: { ...keys, workerKeySig: await sign(r) } })).status).toBe(400);
+    const wSig = await sign(w);
+    expect((await call("POST", path, { token: w.token, body: { ...keys, workerKeySig: wSig } })).status).toBe(200);
+    const approved = await call("POST", `/api/tasks/${posted.task.id}/approve`, {
+      token: r.token,
+      body: { worker: w.account.address, box: sealTo(JSON.stringify(brief), recipient(w)) },
+    });
+    expect(approved.json.task).toMatchObject({ requesterKeySig: rSig.toLowerCase(), workerKeySig: wSig.toLowerCase() });
+    const seen: TaskDetail = (await call("GET", `/api/tasks/${posted.task.id}`, { token: r.token })).json;
+    expect(seen.requests[0]!.workerKeySig).toBe(wSig);
+    const back = await call("POST", `/api/tasks/${posted.task.id}/unassign`, { token: r.token });
+    expect(back.json.task.workerKeySig).toBeNull(); // the next worker's key must not inherit this signature
+
+    // The arbiter's keys are served with their signature.
+    const keyBody = { key: arbiter.keys.x25519.pub, keyPq: arbiter.keys.pq.publicKey };
+    expect((await call("POST", "/api/arbiter/key", { token: arbiter.token, body: { ...keyBody, keySig: await sign(w) } })).status).toBe(400);
+    const aSig = await sign(arbiter);
+    expect((await call("POST", "/api/arbiter/key", { token: arbiter.token, body: { ...keyBody, keySig: aSig } })).json.keySig).toBe(aSig.toLowerCase());
+    expect((await call("GET", "/api/config")).json.arbiterKeySig).toBe(aSig.toLowerCase());
+    // Back to unsigned: later tests in this file expect the plain registration.
+    await call("POST", "/api/arbiter/key", { token: arbiter.token, body: keyBody });
   });
 
   test("evidence cannot be filed before the arbiter registered keys", async () => {
@@ -1680,7 +1722,7 @@ describe("public proof and metrics leak nothing sealed", () => {
     now += 60; // past the metrics cache
     const json = (await call("GET", "/api/metrics")).json;
     expect(Object.keys(json).sort()).toEqual(
-      ["arbiterKeyRegistered", "disputes", "generatedAt", "milestones", "money", "people", "releases", "reputation", "tasks", "teamTest", "timing", "webhooks"].sort(),
+      ["arbiterKeyRegistered", "disputes", "generatedAt", "milestones", "money", "people", "relay", "releases", "reputation", "tasks", "teamTest", "timing", "webhooks"].sort(),
     );
     expect(json.disputes.opened).toBeGreaterThanOrEqual(8);
     expect(json.disputes).toEqual(
@@ -2840,5 +2882,169 @@ describe("reputation (public, read live from the registry)", () => {
     expect((await get("/api/reputation", api, "203.0.113.80")).status).toBe(200);
     expect((await get("/api/reputation/1701", api, "203.0.113.80")).status).toBe(200);
     expect((await get("/api/reputation", api, "203.0.113.80")).status).toBe(429);
+  });
+});
+
+describe("relay budget per wallet (B-4: the relayer pays the gas)", () => {
+  /** Runs `fn` with the relay limits set (the shared config object is what every app instance reads), then restores them. */
+  async function budget(over: { day: number; hour: number }, fn: () => Promise<void>): Promise<void> {
+    const before = { day: config.limits.relayTxsPerDayWallet, hour: config.limits.relayTxsPerHourWallet };
+    config.limits.relayTxsPerDayWallet = over.day;
+    config.limits.relayTxsPerHourWallet = over.hour;
+    try {
+      await fn();
+    } finally {
+      config.limits.relayTxsPerDayWallet = before.day;
+      config.limits.relayTxsPerHourWallet = before.hour;
+    }
+  }
+
+  const used = (wallet: string): number => db.query<{ n: number }, [string]>("SELECT COUNT(*) AS n FROM relay_usage WHERE address = ?").get(wallet)!.n;
+
+  /** One lock attempt (402 offer, signed payment, relay) that reports whatever the server answers. */
+  async function tryLock(s: Scenario, i: number) {
+    const path = `/api/tasks/${s.task.id}/milestones/${i}/lock`;
+    const offer: PaymentRequired = (await call("POST", path, { token: s.r.token })).json;
+    const p = await signLock(s.r.account, offer.accepts[0]!);
+    const res = await call("POST", path, { token: s.r.token, headers: { [PAYMENT_HEADER]: encodePaymentHeader(p) } });
+    if (res.status === 200) s.task = res.json.task;
+    return res;
+  }
+
+  test("lock and deliver are refused at the limit with Retry-After; dispute, refund and settlement still go through", async () => {
+    await budget({ day: 2, hour: 0 }, async () => {
+      const s = await scenario({ amounts: ["4", "4", "4"], reviewWindowHours: 1, deadlineHours: 720, lock: false });
+      const r = s.r.account.address;
+      expect((await tryLock(s, 0)).status).toBe(200);
+      expect((await tryLock(s, 1)).status).toBe(200);
+      const sentBefore = chain.sent.length;
+      const lockRefused = await tryLock(s, 2);
+      expect(lockRefused.status).toBe(429);
+      expect(lockRefused.json.error).toContain("limit 2");
+      expect(Number(lockRefused.headers.get("retry-after"))).toBe(86400);
+      expect(chain.sent.length).toBe(sentBefore);
+      expect(ms(s, 2).status).toBe("pending");
+      expect(used(r)).toBe(2);
+
+      expect((await deliver(s, 0)).status).toBe(200);
+      expect((await deliver(s, 1)).status).toBe(200);
+      const deliverRefused = await deliver(s, 0, "second try");
+      expect(deliverRefused.status).toBe(429);
+      expect(Number(deliverRefused.headers.get("retry-after"))).toBeGreaterThan(0);
+      expect(used(s.w.account.address)).toBe(2);
+
+      // The requester spent its two slots on locks: a dispute and releasing are still allowed and never counted.
+      expect((await dispute(s, 0)).status).toBe(200);
+      expect((await release(s, 1)).status).toBe(200);
+      expect(used(r)).toBe(2);
+    });
+  });
+
+  test("a refund is never counted, even when the asker's budget is spent", async () => {
+    const s = await scenario({ amounts: ["1", "1", "1"], deadlineHours: 1, lock: false });
+    await budget({ day: 0, hour: 0 }, async () => {
+      for (let i = 0; i < 3; i++) expect((await tryLock(s, i)).status).toBe(200);
+    });
+    now += 3600;
+    const [asker, other] = [await fresh(), await fresh()];
+    await budget({ day: 1, hour: 0 }, async () => {
+      db.query("INSERT INTO relay_usage (address, at) VALUES (?, ?)").run(asker.account.address, now);
+      for (let i = 0; i < 3; i++) expect((await act(s, i, "refund", i === 2 ? other : asker)).status).toBe(200);
+      expect(used(asker.account.address)).toBe(1);
+      expect(used(other.account.address)).toBe(0);
+    });
+  });
+
+  test("a send the node does not accept costs no budget", async () => {
+    await budget({ day: 1, hour: 0 }, async () => {
+      const s = await scenario({ amounts: ["2"], deadlineHours: 720, lock: false });
+      chain.gates.lock = async () => {
+        throw new ChainError("sending the lock transaction failed: network down");
+      };
+      try {
+        expect((await tryLock(s, 0)).status).toBeGreaterThanOrEqual(500);
+      } finally {
+        delete chain.gates.lock;
+      }
+      expect(used(s.r.account.address)).toBe(0);
+      expect((await tryLock(s, 0)).status).toBe(200);
+      expect(used(s.r.account.address)).toBe(1);
+    });
+  });
+
+  test("the window rolls: the budget is free again exactly when the oldest use is 24 hours old", async () => {
+    await budget({ day: 1, hour: 0 }, async () => {
+      const s = await scenario({ amounts: ["2", "2"], deadlineHours: 720, lock: false });
+      expect((await tryLock(s, 0)).status).toBe(200);
+      now += 1000;
+      const refused = await tryLock(s, 1);
+      expect(refused.status).toBe(429);
+      const retry = Number(refused.headers.get("retry-after"));
+      expect(retry).toBe(86400 - 1000);
+      now += retry - 1;
+      expect((await tryLock(s, 1)).status).toBe(429);
+      now += 1;
+      expect((await tryLock(s, 1)).status).toBe(200);
+      expect(used(s.r.account.address)).toBe(2);
+    });
+  });
+
+  test("the hourly guard stops a burst the daily budget would allow, and names the longer wait when both are spent", async () => {
+    await budget({ day: 60, hour: 1 }, async () => {
+      const s = await scenario({ amounts: ["2", "2"], deadlineHours: 720, lock: false });
+      expect((await tryLock(s, 0)).status).toBe(200);
+      const refused = await tryLock(s, 1);
+      expect(refused.status).toBe(429);
+      expect(refused.json.error).toContain("last hour");
+      expect(Number(refused.headers.get("retry-after"))).toBe(3600);
+      now += 3600;
+      expect((await tryLock(s, 1)).status).toBe(200);
+    });
+    await budget({ day: 2, hour: 2 }, async () => {
+      const s = await scenario({ amounts: ["2", "2", "2"], deadlineHours: 720, lock: false });
+      expect((await tryLock(s, 0)).status).toBe(200);
+      expect((await tryLock(s, 1)).status).toBe(200);
+      now += 3600;
+      const refused = await tryLock(s, 2);
+      expect(refused.status).toBe(429);
+      expect(Number(refused.headers.get("retry-after"))).toBe(86400 - 3600);
+    });
+  });
+
+  test("0 switches both limits off", async () => {
+    await budget({ day: 0, hour: 0 }, async () => {
+      const s = await scenario({ amounts: ["1", "1", "1", "1"], deadlineHours: 720, lock: false });
+      for (let i = 0; i < 4; i++) expect((await tryLock(s, i)).status).toBe(200);
+      for (let i = 0; i < 4; i++) expect((await deliver(s, i)).status).toBe(200);
+    });
+  });
+
+  test("holders get the budget multiplied, and a limit that is off stays off; the env names are read", () => {
+    expect(holderLimits(DEFAULT_LIMITS, 3)).toMatchObject({ relayTxsPerDayWallet: 180, relayTxsPerHourWallet: 60 });
+    expect(holderLimits({ ...DEFAULT_LIMITS, relayTxsPerHourWallet: 0 }, 3).relayTxsPerHourWallet).toBe(0);
+    expect(DEFAULT_LIMITS).toMatchObject({ relayTxsPerDayWallet: 60, relayTxsPerHourWallet: 20 });
+    expect(limitsFromEnv({ RELAY_TXS_PER_DAY_WALLET: "5", RELAY_TXS_PER_HOUR_WALLET: "0" })).toMatchObject({ relayTxsPerDayWallet: 5, relayTxsPerHourWallet: 0 });
+    expect(() => limitsFromEnv({ RELAY_TXS_PER_DAY_WALLET: "-1" })).toThrow(/RELAY_TXS_PER_DAY_WALLET/);
+  });
+
+  test("metrics count relayed transactions and refusals; the sweep prunes usage older than 48 hours", async () => {
+    const before = (await call("GET", "/api/metrics", { on: appWith() })).json.relay;
+    await budget({ day: 1, hour: 0 }, async () => {
+      const s = await scenario({ amounts: ["2", "2"], deadlineHours: 720, lock: false });
+      expect((await tryLock(s, 0)).status).toBe(200);
+      expect((await tryLock(s, 1)).status).toBe(429);
+    });
+    const after = (await call("GET", "/api/metrics", { on: appWith() })).json.relay;
+    expect(after.txsLast24h).toBe(before.txsLast24h + 1);
+    expect(after.refusals).toBe(before.refusals + 1);
+    const prom = await appWith().fetch(new Request(`${BASE}/metrics`), "198.51.100.77");
+    const text = await prom.text();
+    expect(text).toContain(`sealcove_relay_txs_24h ${after.txsLast24h}`);
+    expect(text).toContain(`sealcove_relay_budget_refusals ${after.refusals}`);
+
+    const old = "0x00000000000000000000000000000000000000aa";
+    db.query("INSERT INTO relay_usage (address, at) VALUES (?, ?), (?, ?)").run(old, now - 3 * 86400, old, now - 3600);
+    await app.sweep();
+    expect(used(old)).toBe(1);
   });
 });

@@ -55,9 +55,11 @@ export interface TaskRow {
   requester: Address;
   requester_key: Hex;
   requester_key_pq: Hex | null;
+  requester_key_sig: Hex | null;
   worker: Address | null;
   worker_key: Hex | null;
   worker_key_pq: Hex | null;
+  worker_key_sig: Hex | null;
   worker_agent_id: string | null;
   bounty_atomic: number;
   deadline_hours: number;
@@ -115,6 +117,7 @@ export interface RequestRow {
   worker: Address;
   worker_key: Hex;
   worker_key_pq: Hex | null;
+  worker_key_sig: Hex | null;
   agent_id: string | null;
   pitch: string;
   created_at: number;
@@ -197,9 +200,11 @@ export function serializeTask(row: TaskRow, ms: MilestoneRow[], teamWallets: rea
     requester: row.requester,
     requesterKey: row.requester_key,
     requesterKeyPq: row.requester_key_pq,
+    requesterKeySig: row.requester_key_sig,
     worker: row.worker,
     workerKey: row.worker_key,
     workerKeyPq: row.worker_key_pq,
+    workerKeySig: row.worker_key_sig,
     workerAgentId: row.worker_agent_id,
     bountyUsdg: formatUsdg(BigInt(row.bounty_atomic)),
     deadlineHours: row.deadline_hours,

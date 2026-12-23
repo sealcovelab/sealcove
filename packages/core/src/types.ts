@@ -71,9 +71,12 @@ export interface PublicTask {
   requesterKey: Hex;
   /** X-Wing public key (v2 boxes); null when the requester only has an X25519 key. */
   requesterKeyPq: Hex | null;
+  /** The requester wallet's signature over its sealing keys (`keyBindingTypedData`); null when it did not sign them. */
+  requesterKeySig: Hex | null;
   worker: Hex | null;
   workerKey: Hex | null;
   workerKeyPq: Hex | null;
+  workerKeySig: Hex | null;
   /** ERC-8004 agent id of the worker, verified against the Identity Registry; null if none. */
   workerAgentId: string | null;
   bountyUsdg: string;
@@ -106,6 +109,7 @@ export interface TaskRequest {
   worker: Hex;
   workerKey: Hex;
   workerKeyPq: Hex | null;
+  workerKeySig: Hex | null;
   /** ERC-8004 agent id the applicant proved control of, if any. */
   agentId: string | null;
   pitch: string;
@@ -289,6 +293,8 @@ export interface AppConfig {
   /** The arbiter's X25519 / X-Wing sealing keys; null until the arbiter registers them. */
   arbiterKey: Hex | null;
   arbiterKeyPq: Hex | null;
+  /** The arbiter wallet's signature over those keys; null when it did not sign them. */
+  arbiterKeySig: Hex | null;
   reviewWindowDefaultHours: number;
   reviewWindowMinHours: number;
   reviewWindowMaxHours: number;

@@ -63,6 +63,13 @@ export interface WebhookEvent {
   url: string | null;
 }
 
+/** One page of `GET /api/events`: the events (exactly what a webhook body carries) and the cursor to pass as `after` next time. */
+export interface EventFeedPage {
+  events: WebhookEvent[];
+  /** The id of the last event returned, or the `after` you sent when nothing was new. Opaque: store and send it back as is. */
+  next: string;
+}
+
 export interface VerifyWebhookInput {
   /** The `whsec_...` signing secret from `POST /api/webhook`. */
   secret: string;

@@ -19,7 +19,7 @@ import { createFinished } from "./finished.ts";
 import { teamParam } from "./team.ts";
 import { createMetrics, prometheus } from "./metrics.ts";
 import type { Deps } from "./model.ts";
-import { deleteWebhook, getWebhook, listDeliveries, makeSender, notifySweep, redeliver, sealLegacySecrets, setWebhook, testWebhook, type Resolver, type Sender } from "./notify.ts";
+import { deleteWebhook, getWebhook, listDeliveries, makeSender, notifySweep, pullEvents, redeliver, sealLegacySecrets, setWebhook, testWebhook, type Resolver, type Sender } from "./notify.ts";
 import { createProof } from "./proof.ts";
 import { appConfig, createAgentReads, createStats, registrationFile } from "./public.ts";
 import { createReputationReads } from "./reputation-read.ts";
@@ -137,6 +137,7 @@ export function createApp(o: AppOptions): App {
   const startedAt = d.now();
   let sweeperLastRun = 0;
   let draining = false;
+  const shutdown = new AbortController(); // ends the feed's long polls so a drain does not wait for them
   let inflight = 0;
 
   const authLimiter = new RateLimiter(limits.authPerMinute, 60);
@@ -149,6 +150,9 @@ export function createApp(o: AppOptions): App {
   const taskIpLimiter = new RateLimiter(limits.tasksPerHourIp, 3600);
   const syncLimiter = new RateLimiter(limits.syncPerMinuteIp, 60);
   const heavyLimiter = new RateLimiter(limits.heavyReadPerMinuteIp, 60);
+  const eventsLimiter = new RateLimiter(120, 60);
+  const MAX_WAITS_PER_WALLET = 2;
+  const waiting = new Map<string, number>(); // long polls on GET /api/events in flight, per wallet
 
   // Database size guard: refuses routes that add data without moving money once the file passes MAX_DB_MB.
   let roomCheckedAt = -Infinity;
@@ -297,7 +301,31 @@ export function createApp(o: AppOptions): App {
   on("GET", "/api/webhook/deliveries", (c) => json(listDeliveries(d, c.me!, c.url)), signedIn);
   on("POST", "/api/webhook/redeliver", async (c) => json(redeliver(d, c.me!, await body(c))), signedIn);
   on("POST", "/api/webhook/delete", (c) => json(deleteWebhook(d, c.me!)), signedIn);
-  on("POST", "/api/arbiter/key", async (c) => json(registerArbiterKey(d, c.me, await body(c))), signedIn);
+  // The same events as a pull feed, for agents that cannot receive a webhook (see notify.ts `pullEvents`).
+  on(
+    "GET",
+    "/api/events",
+    async (c) => {
+      const me = c.me!;
+      enforce(eventsLimiter, me, d.now(), "too many event requests from this wallet; wait a minute");
+      const holds = Number(c.url.searchParams.get("wait") ?? "0") > 0;
+      if (holds) {
+        if ((waiting.get(me) ?? 0) >= MAX_WAITS_PER_WALLET) throw new HttpError(429, `at most ${MAX_WAITS_PER_WALLET} waiting event requests per wallet`, { "retry-after": "5" });
+        waiting.set(me, (waiting.get(me) ?? 0) + 1);
+      }
+      try {
+        return json(await pullEvents(d, me, c.url, AbortSignal.any([c.req.signal, shutdown.signal])), 200, { "cache-control": "no-store" });
+      } finally {
+        if (holds) {
+          const left = waiting.get(me)! - 1;
+          if (left > 0) waiting.set(me, left);
+          else waiting.delete(me);
+        }
+      }
+    },
+    signedIn,
+  );
+  on("POST", "/api/arbiter/key", async (c) => json(await registerArbiterKey(d, c.me, await body(c))), signedIn);
   on("GET", "/api/arbiter/cases", (c) => json(arbiterCases(d, c.me)), signedIn);
 
   function healthz(): Response {
@@ -435,6 +463,7 @@ export function createApp(o: AppOptions): App {
     },
     async drain(timeoutMs) {
       draining = true;
+      shutdown.abort();
       const deadline = Date.now() + timeoutMs;
       while (inflight > 0 || pending.size > 0) {
         if (Date.now() >= deadline) return false;

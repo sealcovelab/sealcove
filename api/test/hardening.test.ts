@@ -34,6 +34,9 @@ describe("static files stay inside their directory", () => {
     writeFileSync(join(site, "robots.txt"), "User-agent: *");
     writeFileSync(join(site, "assets", "site.js"), "console.log(1)");
     writeFileSync(join(site, ".env"), "SECRET=1");
+    mkdirSync(join(site, ".well-known"));
+    writeFileSync(join(site, ".well-known", "security.txt"), "Contact: https://example.test/report");
+    writeFileSync(join(site, ".well-known", "other"), "not public");
     writeFileSync(join(app, "index.html"), "<div id=app></div>");
     writeFileSync(join(app, "package.json"), '{"name":"app"}');
     writeFileSync(join(app, "src", "main.ts"), "export {}");
@@ -93,6 +96,16 @@ describe("static files stay inside their directory", () => {
   test("dotfiles are never served, on the site or under /app", async () => {
     expect(await get("/.env")).toBeNull();
     expect(await get("/assets/..%2f.env")).toBeNull();
+  });
+
+  test("only /.well-known/security.txt is served from a dot directory", async () => {
+    const ok = (await get("/.well-known/security.txt"))!;
+    expect(ok.status).toBe(200);
+    expect(ok.headers.get("content-type")).toContain("text/plain");
+    expect(await ok.text()).toBe("Contact: https://example.test/report");
+    expect(await get("/.well-known/other")).toBeNull();
+    expect(await get("/.well-known/")).toBeNull();
+    expect(await get("/.well-known/security.txt/../other")).toBeNull();
   });
 
   test("W-2/A-14/W-6: assets and unhashed entry files revalidate, hashed chunks are immutable, html is no-cache", async () => {

@@ -209,6 +209,13 @@ function keysPanel(_ctx: Ctx): HTMLElement {
       c.arbiterKey ? h("div.kv", h("dt", "X25519"), h("dd", hashChip(c.arbiterKey))) : null,
       c.arbiterKeyPq ? h("div.kv", h("dt", "X-Wing"), h("dd", hashChip(c.arbiterKeyPq), h("span.badge.badge-pq", icon("shield"), "hybrid"))) : null,
       c.arbiterKey ? h("div.kv", h("dt", "Fingerprint"), h("dd", keyFingerprints(c.arbiterKey, c.arbiterKeyPq), h("small.muted", " publish this where requesters can compare it: they receive your keys from the server."))) : null,
+      c.arbiterKey
+        ? h(
+            "div.kv",
+            h("dt", "Signature"),
+            h("dd", c.arbiterKeySig ? h("span.ok-text", icon("check"), "Signed by this wallet: requesters check it before sealing evidence to these keys") : h("span.warn-text", icon("alert"), "Not signed yet. Click Unlock keys to sign them, so requesters can verify them against this wallet instead of trusting the server.")),
+          )
+        : null,
       matches === false ? h("div.kv", h("dt", "Check"), h("dd", h("span.warn-text", icon("alert"), "The keys this wallet derives differ from the registered ones. Evidence sealed to the registered keys cannot be opened with this signature."))) : null,
       matches === true ? h("div.kv", h("dt", "Check"), h("dd", h("span.ok-text", icon("check"), "Derived keys match the registered ones"))) : null,
     ),

@@ -88,6 +88,7 @@ export interface PostTaskBody {
   commitment: Hex;
   requesterKey: Hex;
   requesterKeyPq: Hex;
+  requesterKeySig: Hex | null;
   reviewWindowHours: number;
   autoRelease: boolean;
   box: string;
@@ -276,8 +277,8 @@ export const api = {
   },
   task: (id: string) => json<TaskDetail>("GET", `/api/tasks/${enc(id)}`),
   post: (body: PostTaskBody) => json<{ task: PublicTask; attestSecret?: string }>("POST", "/api/tasks", body),
-  request: (id: string, workerKey: Hex, workerKeyPq: Hex, pitch: string) =>
-    json<unknown>("POST", `/api/tasks/${enc(id)}/request`, { workerKey, workerKeyPq, pitch }),
+  request: (id: string, workerKey: Hex, workerKeyPq: Hex, workerKeySig: Hex | null, pitch: string) =>
+    json<unknown>("POST", `/api/tasks/${enc(id)}/request`, { workerKey, workerKeyPq, workerKeySig, pitch }),
   withdraw: (id: string) => json<unknown>("POST", `/api/tasks/${enc(id)}/withdraw`, {}),
   decline: (id: string, worker: Hex) => json<unknown>("POST", `/api/tasks/${enc(id)}/decline`, { worker }),
   approve: (id: string, worker: Hex, box: string) => json<unknown>("POST", `/api/tasks/${enc(id)}/approve`, { worker, box }),
@@ -293,7 +294,7 @@ export const api = {
   respond: (id: string, i: number, box: string) => json<unknown>("POST", `/api/tasks/${enc(id)}/milestones/${i}/respond`, { box }),
   claim: (id: string, i: number) => json<unknown>("POST", `/api/tasks/${enc(id)}/milestones/${i}/claim`, {}),
   expireDispute: (id: string, i: number) => json<unknown>("POST", `/api/tasks/${enc(id)}/milestones/${i}/expire-dispute`, {}),
-  arbiterKey: (key: Hex, keyPq: Hex) => json<unknown>("POST", "/api/arbiter/key", { key, keyPq }),
+  arbiterKey: (key: Hex, keyPq: Hex, keySig: Hex | null) => json<unknown>("POST", "/api/arbiter/key", { key, keyPq, keySig }),
   arbiterCases: () => json<{ cases: ArbiterCase[] }>("GET", "/api/arbiter/cases"),
   resolve: (id: string, i: number, toPayeeAtomic: string, signature: Hex, validBefore: string) =>
     json<unknown>("POST", `/api/tasks/${enc(id)}/milestones/${i}/resolve`, { toPayeeAtomic, signature, validBefore }),

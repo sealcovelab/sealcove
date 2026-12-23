@@ -14,6 +14,7 @@ import {
   type Receipt,
 } from "@sealcove/core";
 import { ATTESTATION_VALIDITY_SECONDS } from "./chain.ts";
+import { keyBindingFrom } from "./keysig.ts";
 import { HttpError, bad, conflict, forbidden, hex, signature as signatureOf, unprocessable } from "./http.ts";
 import {
   MAX_EVIDENCE_BOX_CHARS,
@@ -40,11 +41,11 @@ const PQ_KEY_BYTES = 1216;
 
 // ---------------------------------------------------------------- arbiter keys
 
-export function arbiterKeys(d: Deps): { key: Hex; keyPq: Hex } | null {
+export function arbiterKeys(d: Deps): { key: Hex; keyPq: Hex; keySig: Hex | null } | null {
   const row = d.db
-    .query<{ key: Hex; key_pq: Hex }, [string]>("SELECT key, key_pq FROM arbiter_keys WHERE address = ?")
+    .query<{ key: Hex; key_pq: Hex; key_sig: Hex | null }, [string]>("SELECT key, key_pq, key_sig FROM arbiter_keys WHERE address = ?")
     .get(d.config.arbiter);
-  return row ? { key: row.key, keyPq: row.key_pq } : null;
+  return row ? { key: row.key, keyPq: row.key_pq, keySig: row.key_sig } : null;
 }
 
 function arbiterOnly(d: Deps, me0: Address | null): Address {
@@ -63,10 +64,15 @@ function arbiterRecipient(d: Deps): BoxRecipient {
 /** The id evidence carries when it is sealed to these keys (what `boxes.to_key_id` holds). */
 const evidenceKeyId = (keys: BoxRecipient): Hex => keyId(keys.keyPq ?? keys.key).toLowerCase() as Hex;
 
-export function registerArbiterKey(d: Deps, me0: Address | null, body: Record<string, unknown>): { arbiter: Address; key: Hex; keyPq: Hex } {
+export async function registerArbiterKey(
+  d: Deps,
+  me0: Address | null,
+  body: Record<string, unknown>,
+): Promise<{ arbiter: Address; key: Hex; keyPq: Hex; keySig: Hex | null }> {
   const me = arbiterOnly(d, me0);
   const key = hex(body.key, "key", 32);
   const keyPq = hex(body.keyPq, "keyPq", PQ_KEY_BYTES);
+  const keySig = await keyBindingFrom(body.keySig, "keySig", me, key, keyPq);
   d.db.transaction(() => {
     const current = arbiterKeys(d);
     if (current && (current.key !== key || current.keyPq !== keyPq)) {
@@ -81,12 +87,13 @@ export function registerArbiterKey(d: Deps, me0: Address | null, body: Record<st
     }
     d.db
       .query(
-        `INSERT INTO arbiter_keys (address, key, key_pq, registered_at) VALUES (?, ?, ?, ?)
-         ON CONFLICT(address) DO UPDATE SET key = excluded.key, key_pq = excluded.key_pq, registered_at = excluded.registered_at`,
+        `INSERT INTO arbiter_keys (address, key, key_pq, key_sig, registered_at) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(address) DO UPDATE SET key = excluded.key, key_pq = excluded.key_pq, key_sig = excluded.key_sig,
+                                            registered_at = excluded.registered_at`,
       )
-      .run(me, key, keyPq, d.now());
+      .run(me, key, keyPq, keySig, d.now());
   })();
-  return { arbiter: me, key, keyPq };
+  return { arbiter: me, key, keyPq, keySig };
 }
 
 // ---------------------------------------------------------------- dispute / respond

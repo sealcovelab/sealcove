@@ -1,0 +1,5 @@
+Contact: https://github.com/sealcovelab/sealcove/security/advisories/new
+Expires: 2027-12-23T00:00:00.000Z
+Preferred-Languages: en
+Canonical: https://sealcove.xyz/.well-known/security.txt
+Policy: https://github.com/sealcovelab/sealcove/security/policy

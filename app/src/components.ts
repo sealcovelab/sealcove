@@ -1,4 +1,5 @@
-import type { PublicTask } from "@sealcove/core";
+import { verifyKeyBinding, type Hex, type PublicTask } from "@sealcove/core";
+import { getAddress } from "viem";
 import { h } from "./dom.ts";
 import { icon } from "./icons.ts";
 import { CATEGORY_LABEL, fingerprint, hoursText, shortAddr, usdgText } from "./format.ts";
@@ -78,8 +79,24 @@ export function keyFingerprints(x25519: string | null | undefined, xwing?: strin
 }
 
 /** A note that shows a counterparty key's fingerprint together with an honest statement of where the key came from. */
-export function keyNote(label: string, x25519: string | null | undefined, xwing: string | null | undefined, caveat: string): HTMLElement {
-  return h("p.note.key-note", icon("key"), h("span", h("b", `${label}: `), keyFingerprints(x25519, xwing), " ", caveat));
+export function keyNote(
+  label: string,
+  x25519: string | null | undefined,
+  xwing: string | null | undefined,
+  caveat: string,
+  owner?: { address: string; sig: string | null | undefined },
+): HTMLElement {
+  // When the owner signed these keys, check that here, in the browser: the server's word is no longer all there is.
+  const verdict = h("span", caveat);
+  if (owner?.sig && x25519) {
+    void verifyKeyBinding(getAddress(owner.address), x25519 as Hex, (xwing ?? null) as Hex | null, owner.sig as Hex).then((ok) => {
+      verdict.textContent = ok
+        ? "Signed by their wallet and checked in this browser, so the server cannot have swapped it."
+        : "The wallet's signature does NOT match this key. Do not approve, deliver or seal anything to it.";
+      verdict.classList.toggle("warn-text", !ok);
+    });
+  }
+  return h("p.note.key-note", icon("key"), h("span", h("b", `${label}: `), keyFingerprints(x25519, xwing), " ", verdict));
 }
 
 /** Shown while the arbiter has not registered sealing keys: without them nobody can open a dispute. */

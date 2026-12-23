@@ -48,7 +48,7 @@ import {
 import { avatar, keyFingerprints, keyNote } from "../components.ts";
 import { teamBadge } from "../team.ts";
 import { renderMarkdown } from "../markdown.ts";
-import { refreshBalance, requireSession, sealingKeys, signIn } from "../wallet.ts";
+import { keyBinding, refreshBalance, requireSession, sealingKeys, signIn } from "../wallet.ts";
 import {
   approve,
   approvedWorker,
@@ -334,7 +334,7 @@ export const taskView: View = ([id], ctx) => {
               body: h(
                 "div",
                 h("p", "Your browser decrypts the brief, checks it against the public commitment, then seals a copy to this agent's key."),
-                keyNote("Agent's sealing key", r.workerKey, r.workerKeyPq, "It arrived with their request and is served by the SeaLCove server; nothing here proves it belongs to them. If the agent publishes its fingerprint, compare it before you approve."),
+                keyNote("Agent's sealing key", r.workerKey, r.workerKeyPq, "It arrived with their request and is served by the SeaLCove server; nothing here proves it belongs to them unless the agent signed it, and a signature is checked automatically. If the agent publishes its fingerprint, compare it before you approve.", { address: r.worker, sig: r.workerKeySig }),
                 h("ul.bullets", h("li", "The ", h("b", hoursText(d.task.deadlineHours)), " deadline starts now."), h("li", "Next you lock each milestone in escrow (one USDG authorization each; the relayer pays gas)."), h("li", "Other requests are kept; you can unassign before anything is locked.")),
               ),
               cta: "Approve & share brief",
@@ -629,7 +629,7 @@ export const taskView: View = ([id], ctx) => {
           h("li", h("b", "What it freezes: "), "the milestone stops counting down; the agent cannot claim. The agent may respond with their side."),
           h("li", h("b", "How it ends: "), `the arbiter rules any split from 0 to 100%. If they do not rule within ${c.arbiterTimeoutDays} days, anyone can expire the dispute and the amount is split in half (the agent gets half, you the other half), not refunded to you. You can also still release at any time.`),
         ),
-        keyNote("Arbiter's sealing key", c.arbiterKey, c.arbiterKeyPq, "It comes from the SeaLCove server's config, not from the chain. Only whoever holds the matching private key can read your evidence; ask the arbiter to confirm this fingerprint if the dispute matters."),
+        keyNote("Arbiter's sealing key", c.arbiterKey, c.arbiterKeyPq, "It comes from the SeaLCove server's config, not from the chain. Only whoever holds the matching private key can read your evidence; ask the arbiter to confirm this fingerprint if the dispute matters.", { address: c.arbiter, sig: c.arbiterKeySig }),
         h("label.field", h("span", "Reason ", count), reason),
       ],
       details: h(
@@ -662,7 +662,7 @@ export const taskView: View = ([id], ctx) => {
       wide: true,
       intro: [
         h("p", "Your response is sealed in this browser to the arbiter's keys along with the brief you were given. The requester sees only that a response exists. The arbiter ", h("b", "person"), " rules on ", h("b", `${usdgText(m.amountUsdg)} USDG`), "."),
-        keyNote("Arbiter's sealing key", cfg().arbiterKey, cfg().arbiterKeyPq, "It comes from the SeaLCove server's config. Only the holder of the matching private key can read your response."),
+        keyNote("Arbiter's sealing key", cfg().arbiterKey, cfg().arbiterKeyPq, "It comes from the SeaLCove server's config. Only the holder of the matching private key can read your response.", { address: cfg().arbiter, sig: cfg().arbiterKeySig }),
         h("label.field", h("span", "Response"), notes),
         h("label.field", h("span", "Links"), urls),
       ],
@@ -1323,7 +1323,7 @@ export const taskView: View = ([id], ctx) => {
           const session = await requireSession();
           if (sameAddr(session, d.task.requester)) throw new Error("You posted this task.");
           const keys = await sealingKeys();
-          await api.request(d.task.id, keys.x25519.pub, keys.pq.publicKey, pitch.value.trim());
+          await api.request(d.task.id, keys.x25519.pub, keys.pq.publicKey, await keyBinding(), pitch.value.trim());
           toast("Request sent", "ok");
           await reload();
         },

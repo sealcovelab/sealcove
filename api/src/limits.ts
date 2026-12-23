@@ -27,6 +27,10 @@ export interface Limits {
   heavyReadPerMinuteIp: number;
   /** Database size (MB) above which new tasks, requests and approvals are refused with 503; 0 disables the guard. */
   maxDbMb: number;
+  /** Relayed transactions that enter or advance a deal (lock, deliver) per acting wallet in any rolling 24 hours. */
+  relayTxsPerDayWallet: number;
+  /** The same per rolling hour: stops a burst the daily budget would still allow. */
+  relayTxsPerHourWallet: number;
 }
 
 export const DEFAULT_LIMITS: Limits = {
@@ -42,6 +46,8 @@ export const DEFAULT_LIMITS: Limits = {
   sweepBatch: 200,
   heavyReadPerMinuteIp: 60,
   maxDbMb: 4096,
+  relayTxsPerDayWallet: 60,
+  relayTxsPerHourWallet: 20,
 };
 
 const ENV_KEYS: Record<keyof Limits, string> = {
@@ -57,6 +63,8 @@ const ENV_KEYS: Record<keyof Limits, string> = {
   sweepBatch: "SWEEP_BATCH",
   heavyReadPerMinuteIp: "RATE_HEAVY_READ_IP_PER_MIN",
   maxDbMb: "MAX_DB_MB",
+  relayTxsPerDayWallet: "RELAY_TXS_PER_DAY_WALLET",
+  relayTxsPerHourWallet: "RELAY_TXS_PER_HOUR_WALLET",
 };
 
 /** Limits from the environment; every value is a non-negative integer, a missing one keeps its default. */
@@ -73,7 +81,7 @@ export function limitsFromEnv(env: Record<string, string | undefined>): Limits {
 }
 
 /** The per-wallet rates holders get more of (`HOLDER_LIMIT_MULTIPLIER`); 0 stays 0 (that limit is off). Quotas, caps and escrow rules are never scaled. */
-const HOLDER_SCALED = ["writePerMinuteWallet", "tasksPerDayWallet", "requestsPerDayWallet"] as const satisfies readonly (keyof Limits)[];
+const HOLDER_SCALED = ["writePerMinuteWallet", "tasksPerDayWallet", "requestsPerDayWallet", "relayTxsPerDayWallet", "relayTxsPerHourWallet"] as const satisfies readonly (keyof Limits)[];
 
 /** `limits` with each per-wallet rate in `HOLDER_SCALED` multiplied by `factor`. */
 export function holderLimits(limits: Limits, factor: number): Limits {

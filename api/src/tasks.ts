@@ -79,8 +79,10 @@ import {
   type RequestRow,
   type TaskRow,
 } from "./model.ts";
+import { keyBindingFrom } from "./keysig.ts";
 import { teamClause, teamParam } from "./team.ts";
 import { reconcileMilestone, relay } from "./sync.ts";
+import { withRelayBudget } from "./relay-budget.ts";
 import { hiddenByFirstLook } from "./token.ts";
 
 const MAX_REQUESTS_PER_TASK = 100;
@@ -189,7 +191,7 @@ export async function taskDetail(d: Deps, me: Address | null, id: string): Promi
       .all(id, me!);
   }
   let requests: RequestRow[] = [];
-  const reqSql = "SELECT worker, worker_key, worker_key_pq, agent_id, pitch, created_at FROM requests WHERE task_id = ?";
+  const reqSql = "SELECT worker, worker_key, worker_key_pq, worker_key_sig, agent_id, pitch, created_at FROM requests WHERE task_id = ?";
   if (role === "requester") requests = d.db.query<RequestRow, [string]>(`${reqSql} ORDER BY created_at, worker`).all(id);
   else if (role === "worker" || role === "applicant") {
     requests = d.db.query<RequestRow, [string, string]>(`${reqSql} AND worker = ?`).all(id, me!);
@@ -205,6 +207,7 @@ export async function taskDetail(d: Deps, me: Address | null, id: string): Promi
         worker: r.worker,
         workerKey: r.worker_key,
         workerKeyPq: r.worker_key_pq,
+        workerKeySig: r.worker_key_sig,
         agentId: r.agent_id,
         pitch: r.pitch,
         createdAt: r.created_at,
@@ -266,6 +269,7 @@ export async function postTask(
   const commitment = hex(body.commitment, "commitment", 32);
   const requesterKey = hex(body.requesterKey, "requesterKey", 32);
   const requesterKeyPq = pqKey(body.requesterKeyPq, "requesterKeyPq");
+  const requesterKeySig = await keyBindingFrom(body.requesterKeySig, "requesterKeySig", me, requesterKey, requesterKeyPq);
   const box = sealedTo(body.box, "box", { key: requesterKey, keyPq: requesterKeyPq }, "requester");
 
   // The secret authorizes attestations for this task: shown once, only its hash is kept.
@@ -297,9 +301,9 @@ export async function postTask(
     }
     d.db
       .query(
-        `INSERT INTO tasks (id, state, category, summary, requester, requester_key, requester_key_pq, bounty_atomic, deadline_hours,
-                            review_window_hours, auto_release, attest_secret_hash, commitment, terms_hash, created_at, updated_at)
-         VALUES (?, 'open', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO tasks (id, state, category, summary, requester, requester_key, requester_key_pq, requester_key_sig, bounty_atomic,
+                            deadline_hours, review_window_hours, auto_release, attest_secret_hash, commitment, terms_hash, created_at, updated_at)
+         VALUES (?, 'open', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
@@ -308,6 +312,7 @@ export async function postTask(
         me,
         requesterKey,
         requesterKeyPq,
+        requesterKeySig,
         Number(bounty),
         deadlineHours,
         reviewWindowHours,
@@ -331,6 +336,7 @@ export async function requestTask(d: Deps, me0: Address | null, id: string, body
   d.assertRoom();
   const workerKey = hex(body.workerKey, "workerKey", 32);
   const workerKeyPq = pqKey(body.workerKeyPq, "workerKeyPq");
+  const workerKeySig = await keyBindingFrom(body.workerKeySig, "workerKeySig", me, workerKey, workerKeyPq);
   const pitch = str(body.pitch ?? "", "pitch", 0, 280);
   let agentId: string | null = null;
   if (body.agentId !== undefined && body.agentId !== null) {
@@ -379,8 +385,8 @@ export async function requestTask(d: Deps, me0: Address | null, id: string, body
     }
     d.db.query("INSERT INTO request_log (task_id, worker, created_at) VALUES (?, ?, ?)").run(id, me, now);
     d.db
-      .query("INSERT INTO requests (task_id, worker, worker_key, worker_key_pq, agent_id, pitch, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
-      .run(id, me, workerKey, workerKeyPq, agentId, pitch, now);
+      .query("INSERT INTO requests (task_id, worker, worker_key, worker_key_pq, worker_key_sig, agent_id, pitch, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(id, me, workerKey, workerKeyPq, workerKeySig, agentId, pitch, now);
     touch(d, id);
   })();
   return { task: taskJson(d, id) };
@@ -424,7 +430,7 @@ export async function approveWorker(d: Deps, me0: Address | null, id: string, bo
     if (t.row.state !== "open") throw conflict("task is not open");
     const req = d.db
       .query<RequestRow, [string, string]>(
-        "SELECT worker, worker_key, worker_key_pq, agent_id, pitch, created_at FROM requests WHERE task_id = ? AND worker = ?",
+        "SELECT worker, worker_key, worker_key_pq, worker_key_sig, agent_id, pitch, created_at FROM requests WHERE task_id = ? AND worker = ?",
       )
       .get(id, worker);
     if (!req) throw notFound("that wallet has not requested this task");
@@ -460,10 +466,10 @@ export async function approveWorker(d: Deps, me0: Address | null, id: string, bo
     }
     d.db
       .query(
-        `UPDATE tasks SET worker = ?, worker_key = ?, worker_key_pq = ?, worker_agent_id = ?, deadline_at = ?, approved_at = ?
+        `UPDATE tasks SET worker = ?, worker_key = ?, worker_key_pq = ?, worker_key_sig = ?, worker_agent_id = ?, deadline_at = ?, approved_at = ?
          WHERE id = ? AND state = 'open'`,
       )
-      .run(worker, req.worker_key, req.worker_key_pq, req.agent_id, deadlineAt, now, id);
+      .run(worker, req.worker_key, req.worker_key_pq, req.worker_key_sig, req.agent_id, deadlineAt, now, id);
     casState(d, id, "open", "locking");
     insertBox(d, id, "brief-worker", box, me, null);
   })();
@@ -504,7 +510,7 @@ export async function unassignWorker(d: Deps, me0: Address | null, id: string): 
         id,
         "locking",
         "open",
-        ", worker = NULL, worker_key = NULL, worker_key_pq = NULL, worker_agent_id = NULL, deadline_at = NULL, approved_at = NULL",
+        ", worker = NULL, worker_key = NULL, worker_key_pq = NULL, worker_key_sig = NULL, worker_agent_id = NULL, deadline_at = NULL, approved_at = NULL",
       );
     })();
   });
@@ -624,13 +630,15 @@ export async function lockMilestone(d: Deps, me0: Address | null, req: Request, 
       if (diff) throw unprocessable(`agreement exists on chain with a different ${diff}`);
     } else {
       try {
-        lockTx = await d.chain.lock({
-          ...e,
-          salt: m.salt!,
-          validAfter: BigInt(auth.validAfter),
-          validBefore: BigInt(auth.validBefore),
-          signature: payment.payload.signature,
-        });
+        lockTx = await withRelayBudget(d, me, () =>
+          d.chain.lock({
+            ...e,
+            salt: m.salt!,
+            validAfter: BigInt(auth.validAfter),
+            validBefore: BigInt(auth.validBefore),
+            signature: payment.payload.signature,
+          }),
+        );
       } catch (err) {
         if (!(err instanceof ChainCheckError)) throw err;
         // Lost a race with a concurrent lock of the same agreement? Then the agreement is there and matches.
@@ -704,7 +712,7 @@ export async function deliverMilestone(d: Deps, me0: Address | null, id: string,
     const delivered = (a: { status: number; receiptHash: Hex }) => a.status === Status.Delivered && a.receiptHash.toLowerCase() === receiptHash;
     let tx: Hex | null = null;
     try {
-      tx = await d.chain.deliverWithSig(e.id, receiptHash, validBefore, sig);
+      tx = await withRelayBudget(d, me, () => d.chain.deliverWithSig(e.id, receiptHash, validBefore, sig));
     } catch (err) {
       if (!(err instanceof ChainCheckError)) throw err;
       const a = await d.chain.readAgreement(e.id);
@@ -766,7 +774,7 @@ export async function releaseMilestone(d: Deps, me0: Address | null, id: string,
 }
 
 export async function refundMilestone(d: Deps, me0: Address | null, id: string, i: string): Promise<{ task: PublicTask }> {
-  need(me0);
+  const me = need(me0);
   const t = loadTask(d.db, id);
   const m = milestoneOf(t, i);
   if (m.status === "delivered") {

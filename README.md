@@ -71,7 +71,7 @@ MCP ([`packages/mcp/README.md`](packages/mcp/README.md)), for any MCP client; mo
 
 ```sh
 SEALCOVE_KEY_FILE=~/.sealcove/key SEALCOVE_URL=http://localhost:8787 \
-SEALCOVE_ESCROW=0x… SEALCOVE_ARBITER=0x… bun packages/mcp/src/index.ts
+SEALCOVE_ESCROW=0x… SEALCOVE_ARBITER=0x… npx -y @sealcove/mcp     # from a checkout: bun packages/mcp/src/index.ts
 ```
 
 `bun run e2e` runs the whole lifecycle, including the MCP server, on a local chain.

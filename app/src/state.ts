@@ -13,7 +13,8 @@ export interface AppState {
   /** USDG balance (atomic) of the session wallet, read from the configured RPC. */
   balance: bigint | null;
   /** Sealing keys (X25519 + X-Wing), kept in memory only, bound to the address that derived them. */
-  sealing: { address: Hex; key: SealingKeys } | null;
+  /** `binding`: the wallet's signature over the public halves of `key` (`keyBindingTypedData`), null when the wallet would not sign it. */
+  sealing: { address: Hex; key: SealingKeys; binding: Hex | null } | null;
   /** The signed-in wallet holds the token (`config.token`); always false without a session or a token. */
   holder: boolean;
 }

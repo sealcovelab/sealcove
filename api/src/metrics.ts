@@ -4,6 +4,7 @@ import { arbiterKeys } from "./disputes.ts";
 import { medianHours } from "./public.ts";
 import type { Deps } from "./model.ts";
 import { teamSql } from "./team.ts";
+import { relayRefusals } from "./relay-budget.ts";
 
 const TTL_SECONDS = 30;
 
@@ -38,6 +39,8 @@ export interface Metrics {
     /** Events given up on in the last 24 hours. */
     failedLast24h: number;
   };
+  /** Gas the server pays: transactions relayed for wallets in the last 24 hours, and the requests the per-wallet budget refused since the process started. */
+  relay: { txsLast24h: number; refusals: number };
 }
 
 /** A due event older than this is a sign the webhook pass has stopped (a healthy one runs every few seconds). */
@@ -139,11 +142,11 @@ export function computeMetrics(d: Deps): Metrics {
       `SELECT (SELECT COUNT(*) FROM webhooks WHERE active = 1) AS active,
               (SELECT COUNT(*) FROM webhooks WHERE active = 0) AS switchedOff,
               (SELECT COUNT(*) FROM notify_events e JOIN webhooks w ON w.address = e.address AND w.active = 1
-                 WHERE e.delivered_at IS NULL AND e.failed_at IS NULL) AS pending,
+                 WHERE e.webhook = 1 AND e.delivered_at IS NULL AND e.failed_at IS NULL) AS pending,
               (SELECT COUNT(*) FROM notify_events e JOIN webhooks w ON w.address = e.address AND w.active = 1
-                 WHERE e.delivered_at IS NULL AND e.failed_at IS NULL AND e.next_at <= ?1 - ?3) AS overdue,
+                 WHERE e.webhook = 1 AND e.delivered_at IS NULL AND e.failed_at IS NULL AND e.next_at <= ?1 - ?3) AS overdue,
               (SELECT ?1 - MIN(e.next_at) FROM notify_events e JOIN webhooks w ON w.address = e.address AND w.active = 1
-                 WHERE e.delivered_at IS NULL AND e.failed_at IS NULL AND e.next_at <= ?1) AS oldestDueSeconds,
+                 WHERE e.webhook = 1 AND e.delivered_at IS NULL AND e.failed_at IS NULL AND e.next_at <= ?1) AS oldestDueSeconds,
               (SELECT COUNT(*) FROM notify_events WHERE failed_at >= ?2) AS failedLast24h`,
     )
     .get(now, now - 86400, OVERDUE_SECONDS)!;
@@ -160,6 +163,10 @@ export function computeMetrics(d: Deps): Metrics {
     teamTest: { tasks: teamTasks, paidUsdg: usdg(teamPaid.paid) },
     arbiterKeyRegistered: arbiterKeys(d) !== null,
     webhooks,
+    relay: {
+      txsLast24h: d.db.query<{ n: number }, [number]>("SELECT COUNT(*) AS n FROM relay_usage WHERE at > ?").get(now - 86400)!.n,
+      refusals: relayRefusals(d.db),
+    },
   };
 }
 
@@ -231,6 +238,8 @@ export function prometheus(m: Metrics, live: { sweeperLastRun: number }): string
     [{ state: "failed_last_day" }, m.webhooks.failedLast24h],
   ]);
   gauge("sealcove_webhook_oldest_due_seconds", "Seconds the longest-waiting due webhook event has waited; absent when nothing is due.", [[{}, m.webhooks.oldestDueSeconds]]);
+  gauge("sealcove_relay_txs_24h", "Transactions the server relayed (and paid gas for) for wallets in the last 24 hours, counted against the per-wallet relay budget.", [[{}, m.relay.txsLast24h]]);
+  gauge("sealcove_relay_budget_refusals", "Requests refused because the wallet's relay budget was spent, since the process started.", [[{}, m.relay.refusals]]);
   gauge("sealcove_sweeper_last_run_timestamp_seconds", "Unix time the background chain sweep last completed; 0 before the first run.", [
     [{}, live.sweeperLastRun],
   ]);

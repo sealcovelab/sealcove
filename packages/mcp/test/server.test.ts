@@ -34,13 +34,13 @@ describe("sealcove MCP server", () => {
     const client = await connect({});
     try {
       const names = (await client.listTools()).tools.map((t) => t.name).sort();
-      expect(names).toHaveLength(29);
+      expect(names).toHaveLength(30);
       for (const n of [
         "sealcove_dispute", "sealcove_respond", "sealcove_claim", "sealcove_expire_dispute", "sealcove_attest",
         "sealcove_arbiter_register_keys", "sealcove_arbiter_cases", "sealcove_arbiter_resolve",
         "sealcove_approve_and_lock", "sealcove_release", "sealcove_deliver", "sealcove_post_task",
         "sealcove_vote_status", "sealcove_vote",
-        "sealcove_webhook_status", "sealcove_webhook_set", "sealcove_webhook_test", "sealcove_webhook_deliveries", "sealcove_webhook_redeliver", "sealcove_webhook_delete",
+        "sealcove_events", "sealcove_webhook_status", "sealcove_webhook_set", "sealcove_webhook_test", "sealcove_webhook_deliveries", "sealcove_webhook_redeliver", "sealcove_webhook_delete",
       ]) {
         expect(names).toContain(n);
       }
@@ -69,7 +69,7 @@ describe("sealcove MCP server", () => {
   test("SEALCOVE_MCP_HUMAN_CONFIRM=1 starts normally", async () => {
     const client = await connect({ SEALCOVE_MCP_HUMAN_CONFIRM: "1" });
     try {
-      expect((await client.listTools()).tools).toHaveLength(29);
+      expect((await client.listTools()).tools).toHaveLength(30);
     } finally {
       await client.close();
     }

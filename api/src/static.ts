@@ -106,6 +106,8 @@ const MOVED: Record<string, string> = {
   "/how-it-works.html": "/docs/how-it-works.html",
 };
 
+const SECURITY_TXT = "/.well-known/security.txt";
+
 /** Serves `/` from the site dir and `/app/` from the app dir. Returns null when nothing matches. */
 export async function serveStatic(req: Request, url: URL, dirs: StaticDirs): Promise<Response | null> {
   if (req.method !== "GET" && req.method !== "HEAD") return null;
@@ -118,7 +120,8 @@ export async function serveStatic(req: Request, url: URL, dirs: StaticDirs): Pro
   // No NUL, no backslash (a separator on some systems, an encoding trick on others), and no dotfile or `..` segment
   // anywhere: this covers `.env`, `..%2f`, and a double-encoded `%252e%252e` that decodes to a literal name nothing matches.
   if (pathname.includes("\0") || pathname.includes("\\")) return null;
-  if (pathname.split("/").some((seg) => seg.startsWith("."))) return null;
+  // The one exception is RFC 9116's `/.well-known/security.txt`: nothing else under a dot directory is public.
+  if (pathname !== SECURITY_TXT && pathname.split("/").some((seg) => seg.startsWith("."))) return null;
 
   const moved = MOVED[pathname];
   if (moved) return new Response(null, { status: 301, headers: { location: `${moved}${url.search}` } });

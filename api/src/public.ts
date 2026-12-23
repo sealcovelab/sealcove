@@ -26,6 +26,7 @@ export function appConfig(d: Deps): ApiConfig {
     verifier: d.config.verifier,
     arbiterKey: keys?.key ?? null,
     arbiterKeyPq: keys?.keyPq ?? null,
+    arbiterKeySig: keys?.keySig ?? null,
     reviewWindowDefaultHours: PILOT.reviewWindowDefaultHours,
     reviewWindowMinHours: PILOT.reviewWindowMinHours,
     reviewWindowMaxHours: PILOT.reviewWindowMaxHours,

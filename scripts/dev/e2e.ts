@@ -160,7 +160,7 @@ async function startApi(c: DevChain): Promise<void> {
       USDG_ADDRESS: c.usdg,
       RELAYER_PRIVATE_KEY: c.keys[9]!,
       // The e2e drives one IP and a handful of wallets through hundreds of actions; the rate limits have their own tests (api/test).
-      ...Object.fromEntries(["RATE_AUTH_PER_MIN", "RATE_WRITE_IP_PER_MIN", "RATE_WRITE_WALLET_PER_MIN", "TASKS_PER_HOUR_IP", "TASKS_PER_DAY_WALLET", "REQUESTS_PER_DAY_WALLET", "RATE_SYNC_IP_PER_MIN", "RATE_HEAVY_READ_IP_PER_MIN"].map((k) => [k, "1000000"] as [string, string]).concat([["SYNC_MIN_INTERVAL_SECONDS", "0"]])),
+      ...Object.fromEntries(["RATE_AUTH_PER_MIN", "RATE_WRITE_IP_PER_MIN", "RATE_WRITE_WALLET_PER_MIN", "TASKS_PER_HOUR_IP", "TASKS_PER_DAY_WALLET", "REQUESTS_PER_DAY_WALLET", "RELAY_TXS_PER_DAY_WALLET", "RELAY_TXS_PER_HOUR_WALLET", "RATE_SYNC_IP_PER_MIN", "RATE_HEAVY_READ_IP_PER_MIN"].map((k) => [k, "1000000"] as [string, string]).concat([["SYNC_MIN_INTERVAL_SECONDS", "0"]])),
     },
     stdin: "ignore",
     stdout: "pipe",
@@ -197,7 +197,7 @@ function mcpEnv(key: Hex, c: DevChain): Record<string, string> {
 }
 
 async function startMcp(key: Hex, c: DevChain): Promise<Client> {
-  const client = new Client({ name: "sealcove-e2e", version: "0.2.0" });
+  const client = new Client({ name: "sealcove-e2e", version: "0.3.0" });
   await client.connect(
     new StdioClientTransport({ command: "bun", args: [join(ROOT, "packages/mcp/src/index.ts")], cwd: ROOT, env: mcpEnv(key, c), stderr: "pipe" }),
   );
@@ -476,7 +476,7 @@ async function main(): Promise<void> {
   const rKeyHex = c.keys[1]!;
   const wm = await startMcp(wKeyHex, c);
   const tools = (await wm.listTools()).tools.map((t) => t.name);
-  eq(tools.length, 23, "MCP exposes 23 tools");
+  eq(tools.length, 30, "MCP exposes 30 tools");
   for (const t of ["sealcove_dispute", "sealcove_respond", "sealcove_claim", "sealcove_expire_dispute", "sealcove_attest", "sealcove_arbiter_register_keys", "sealcove_arbiter_cases", "sealcove_arbiter_resolve"]) {
     check(tools.includes(t), `MCP has ${t}`);
   }

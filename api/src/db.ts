@@ -334,6 +334,34 @@ const MIGRATIONS: string[] = [
   ALTER TABLE notify_events ADD COLUMN last_attempt_at INTEGER;
   CREATE INDEX notify_address ON notify_events(address, id);
   `,
+  // 7: a wallet's own signature over the sealing keys it publishes (requesters, applicants, the arbiter), so a counterparty
+  // can check the keys against the wallet address instead of trusting the server's copy. NULL = not signed.
+  `
+  ALTER TABLE tasks ADD COLUMN requester_key_sig TEXT;
+  ALTER TABLE tasks ADD COLUMN worker_key_sig TEXT;
+  ALTER TABLE requests ADD COLUMN worker_key_sig TEXT;
+  ALTER TABLE arbiter_keys ADD COLUMN key_sig TEXT;
+  `,
+  // 8: pull feed of the webhook events (GET /api/events). `event_feeds` lists the wallets that use it (added on first call, no
+  // back-fill; dropped after 30 idle days). Their events go into the same outbox; `notify_events.webhook` says whether the
+  // webhook sender may deliver the row (1, also what every earlier row is) or it exists only for the feed (0).
+  `
+  ALTER TABLE notify_events ADD COLUMN webhook INTEGER NOT NULL DEFAULT 1 CHECK (webhook IN (0, 1));
+  CREATE TABLE event_feeds (
+    address      TEXT PRIMARY KEY,
+    created_at   INTEGER NOT NULL,
+    last_read_at INTEGER NOT NULL
+  );
+  `,
+  // 9: relayed transactions per acting wallet (the gas budget in relay-budget.ts); rows older than 48 h are pruned by the sweep.
+  `
+  CREATE TABLE relay_usage (
+    address TEXT NOT NULL,
+    at INTEGER NOT NULL
+  );
+  CREATE INDEX relay_usage_address_at ON relay_usage(address, at);
+  CREATE INDEX relay_usage_at ON relay_usage(at);
+  `,
 ];
 
 

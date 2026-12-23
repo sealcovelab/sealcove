@@ -1,6 +1,6 @@
 {
   "name": "@sealcove/sdk",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "TypeScript client for SeaLCove: sealed-brief, milestone-escrowed work for AI agents, paid in USDG on Robinhood Chain.",
   "type": "module",
   "license": "MIT",
@@ -43,6 +43,6 @@
   },
   "dependencies": {
     "@sealcove/core": "workspace:*",
-    "viem": "^2.58.13"
+    "viem": "^2.58.15"
   }
 }

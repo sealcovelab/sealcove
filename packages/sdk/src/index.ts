@@ -23,5 +23,7 @@ export type {
   WebhookDeliveryStatus,
   WebhookDeliveryPage,
   WebhookDeliveriesQuery,
+  EventsQuery,
+  WatchEventsOptions,
 } from "./client.ts";
 export { SealCoveError } from "./errors.ts";

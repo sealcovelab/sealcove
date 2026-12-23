@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import { createPublicClient, getAddress, http, isAddressEqual, zeroHash, type Address, type LocalAccount, type PublicClient } from "viem";
 import { createSiweMessage } from "viem/siwe";
 import {
@@ -18,6 +19,8 @@ import {
   agreementIdOf,
   canonicalJSON,
   checkBriefAgainstTask,
+  checkKeyBinding,
+  keyBindingTypedData,
   checkLockOffer,
   commitmentOf,
   decodePaymentRequired,
@@ -75,6 +78,8 @@ import {
   type Verifier,
   type VoteStatus,
   type VoteWeek,
+  type EventFeedPage,
+  type WebhookEvent,
   type WebhookEventType,
 } from "@sealcove/core";
 import { SealCoveError } from "./errors.ts";
@@ -120,6 +125,12 @@ export interface SealCoveClientOptions {
   trustServerConfig?: boolean;
   /** Lower per-lock ceiling than the 50 USDG pilot cap (decimal USDG string). */
   maxLockUsdg?: string;
+  /**
+   * Refuse to seal anything to a counterparty (the worker you approve, the requester you deliver to, the arbiter) whose
+   * sealing keys are not signed by their own wallet. Off by default so wallets that never signed (older clients,
+   * contract wallets) still work; a signature that is present must always verify, with or without this.
+   */
+  requireKeyBinding?: boolean;
   /** Fetch implementation (tests). */
   fetch?: typeof fetch;
 }
@@ -164,6 +175,24 @@ export interface WebhookTestResult {
   /** The HTTP status the endpoint answered; null when nothing was received. */
   status: number | null;
   error: string | null;
+}
+
+export interface EventsQuery {
+  /** The `next` of the previous page. Omitted: from the oldest event the server still holds for this wallet. */
+  after?: string;
+  /** 1–100, default 50. */
+  limit?: number;
+  /** Hold the request up to this many seconds (0–25, default 0) until an event newer than `after` exists. */
+  wait?: number;
+  /** Aborts the request (and a `wait` in progress). */
+  signal?: AbortSignal;
+}
+
+export interface WatchEventsOptions {
+  /** Resume point: the `next` you stored from an earlier page or run. Omitted: from the oldest event the server still holds. */
+  after?: string;
+  /** Stops the watch: the generator returns. */
+  signal?: AbortSignal;
 }
 
 export type WebhookDeliveryStatus = "pending" | "delivered" | "failed";
@@ -354,6 +383,7 @@ interface CallOptions {
   body?: unknown;
   auth?: AuthMode;
   headers?: Record<string, string>;
+  signal?: AbortSignal;
 }
 
 const fail = (message: string): never => {
@@ -374,6 +404,7 @@ export class SealCoveClient {
   private token: string | null = null;
   private signingIn: Promise<string> | null = null;
   private sealing: Promise<SealingKeys> | null = null;
+  private binding: Promise<Hex> | null = null;
   private cfg: Promise<AppConfig> | null = null;
   private chain: PublicClient | null = null;
 
@@ -409,6 +440,7 @@ export class SealCoveClient {
         method,
         headers,
         body: o.body === undefined ? undefined : JSON.stringify(o.body),
+        signal: o.signal,
       });
       const text = await res.text();
       let data: unknown = null;
@@ -497,6 +529,23 @@ export class SealCoveClient {
       });
     }
     return this.sealing;
+  }
+
+  /**
+   * This wallet's signature over its own sealing keys. It is sent with every key this client publishes (post, request,
+   * arbiter registration) so counterparties can check the keys against the wallet address instead of trusting the
+   * server's copy. A local signature: free, no transaction. Signed once per client.
+   */
+  keyBinding(): Promise<Hex> {
+    if (!this.binding) {
+      this.binding = this.sealingKeys().then((k) =>
+        this.account.signTypedData(keyBindingTypedData(this.address, k.x25519.pub, k.pq.publicKey)),
+      );
+      this.binding.catch(() => {
+        this.binding = null;
+      });
+    }
+    return this.binding;
   }
 
   /** The v1 (X25519) half of `sealingKeys()`. */
@@ -620,6 +669,49 @@ export class SealCoveClient {
     return this.call("GET", `/api/webhook/deliveries${qs}`);
   }
 
+  /**
+   * One page of this wallet's events (the pull alternative to a webhook, same payloads), oldest first. Pass the returned
+   * `next` as `after` on the next call. The first call ever puts the wallet on the feed: nothing older than that call is
+   * back-filled, so call it once at startup and read `listTasks` for the current state.
+   */
+  events(q: EventsQuery = {}): Promise<EventFeedPage> {
+    const params = new URLSearchParams();
+    if (q.after !== undefined) params.set("after", q.after);
+    if (q.limit !== undefined) params.set("limit", String(q.limit));
+    if (q.wait !== undefined) params.set("wait", String(q.wait));
+    const qs = params.size ? `?${params}` : "";
+    return this.call("GET", `/api/events${qs}`, { signal: q.signal });
+  }
+
+  /**
+   * Long-polls `events` forever and yields each event once, in order, resuming from the server's `next` cursor. Store the
+   * `next` you have processed (use `events` if you need it) to resume after a restart. A dropped connection, a 429 or a 5xx
+   * is retried with a growing pause; any other error (bad cursor, sign-in refused) ends the generator by throwing.
+   */
+  async *watchEvents(o: WatchEventsOptions = {}): AsyncGenerator<WebhookEvent, void, undefined> {
+    let after = o.after;
+    let pause = 1000;
+    while (!o.signal?.aborted) {
+      let page: EventFeedPage;
+      try {
+        page = await this.events({ after, wait: 25, signal: o.signal });
+      } catch (err) {
+        if (o.signal?.aborted) return;
+        if (err instanceof SealCoveError && err.status !== 429 && err.status < 500) throw err;
+        try {
+          await sleep(pause, undefined, { signal: o.signal });
+        } catch {
+          return; // only an abort rejects the sleep
+        }
+        pause = Math.min(pause * 2, 30_000);
+        continue;
+      }
+      pause = 1000;
+      after = page.next;
+      yield* page.events;
+    }
+  }
+
   /** Queues one logged event again under the same id (`x-sealcove-attempt` restarts at 1). 409 while the webhook is switched off. */
   redeliverWebhook(id: string): Promise<{ ok: true; id: string; queued: true }> {
     if (!/^evt_\d{1,15}$/.test(id)) fail("id must be an event id such as evt_123");
@@ -702,6 +794,7 @@ export class SealCoveClient {
         commitment,
         requesterKey: keys.x25519.pub,
         requesterKeyPq: keys.pq.publicKey,
+        requesterKeySig: await this.keyBinding(),
         box,
       },
     });
@@ -723,6 +816,7 @@ export class SealCoveClient {
     if (!req) fail(`no request from ${worker} on task ${id}`);
     const { plaintext, brief } = await this.openOwnBrief(detail, "brief-requester");
     checkBriefAgainstTask(brief, detail.task);
+    await checkKeyBinding("the worker", req!.worker, req!.workerKey, req!.workerKeyPq, req!.workerKeySig, this.opts.requireKeyBinding);
     const box = sealTo(plaintext, { pub: req!.workerKey, pqPub: req!.workerKeyPq ?? undefined });
     const task = (await this.call<{ task: PublicTask }>("POST", this.taskPath(id, "/approve"), { body: { worker: req!.worker, box } })).task;
     // The server records who is paid: it must be exactly the wallet (and key) that was chosen, never another one.
@@ -1010,7 +1104,12 @@ export class SealCoveClient {
     if (pitch.length > 280) fail("pitch is longer than 280 characters");
     if (opts.agentId !== undefined && !/^\d{1,78}$/.test(opts.agentId)) fail("agentId must be a decimal ERC-8004 agent id");
     const keys = await this.sealingKeys();
-    const body: Record<string, unknown> = { workerKey: keys.x25519.pub, workerKeyPq: keys.pq.publicKey, pitch };
+    const body: Record<string, unknown> = {
+      workerKey: keys.x25519.pub,
+      workerKeyPq: keys.pq.publicKey,
+      workerKeySig: await this.keyBinding(),
+      pitch,
+    };
     if (opts.agentId !== undefined) body.agentId = opts.agentId;
     return (await this.call<{ task: PublicTask }>("POST", this.taskPath(id, "/request"), { body })).task;
   }
@@ -1058,6 +1157,7 @@ export class SealCoveClient {
     const agreementId = this.localAgreementId(task, brief, index, pins);
     const validBefore = await this.signatureValidBefore();
     const signature = await this.account.signTypedData(deliverTypedData(pins.chainId, pins.escrow, agreementId, receiptHash, validBefore));
+    await checkKeyBinding("the requester", task.requester, task.requesterKey, task.requesterKeyPq, task.requesterKeySig, this.opts.requireKeyBinding);
     const box = sealTo(plaintext, { pub: task.requesterKey, pqPub: task.requesterKeyPq ?? undefined });
     return (await this.call<{ task: PublicTask }>("POST", this.milestonePath(id, index, "deliver"), { body: { box, receipt, signature, validBefore: String(validBefore) } })).task;
   }
@@ -1101,7 +1201,7 @@ export class SealCoveClient {
    */
   async registerArbiterKeys(): Promise<{ key: Hex; keyPq: Hex }> {
     const keys = await this.sealingKeys();
-    const body = { key: keys.x25519.pub, keyPq: keys.pq.publicKey };
+    const body = { key: keys.x25519.pub, keyPq: keys.pq.publicKey, keySig: await this.keyBinding() };
     await this.call("POST", "/api/arbiter/key", { body });
     this.cfg = null; // the published keys are part of /api/config
     return { key: body.key, keyPq: body.keyPq };
@@ -1240,6 +1340,7 @@ export class SealCoveClient {
     if (!c.arbiterKey) fail("the arbiter has not published sealing keys yet; evidence cannot be sealed to it");
     const pinned = this.opts.expect?.arbiterKeyPq;
     if (pinned && c.arbiterKeyPq?.toLowerCase() !== pinned.toLowerCase()) fail("the arbiter's post-quantum key differs from the pinned one");
+    await checkKeyBinding("the arbiter", c.arbiter, c.arbiterKey!, c.arbiterKeyPq, c.arbiterKeySig, this.opts.requireKeyBinding);
     return { pub: c.arbiterKey!, pqPub: c.arbiterKeyPq ?? undefined };
   }
 

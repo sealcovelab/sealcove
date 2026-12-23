@@ -4,6 +4,7 @@ import {
   CHAIN_ID,
   USDG_ABI,
   deriveSealingKeys,
+  keyBindingTypedData,
   robinhoodChain,
   sealingMessage,
   type Hex,
@@ -275,7 +276,7 @@ export async function sealingKeys(): Promise<SealingKeys> {
     title: "Unlock your sealing key",
     icon: "unlock",
     intro: [
-      h("p", "Briefs and deliveries are end-to-end encrypted. Your wallet signs one fixed message; SeaLCove derives your private sealing keys (an X25519 key and an X-Wing key, an ML-KEM-768 + X25519 hybrid) from that signature ", h("b", "in this tab"), "."),
+      h("p", "Briefs and deliveries are end-to-end encrypted. Your wallet signs one fixed message; SeaLCove derives your private sealing keys (an X25519 key and an X-Wing key, an ML-KEM-768 + X25519 hybrid) from that signature ", h("b", "in this tab"), ". A second signature then vouches for the matching public keys, so nobody can swap them on the way to your counterparty."),
       h(
         "ul.bullets",
         h("li", "Free — no transaction, no gas."),
@@ -289,10 +290,24 @@ export async function sealingKeys(): Promise<SealingKeys> {
       const { client, address } = await signer();
       const sig = await client.signMessage({ account: address, message: msg });
       const key = deriveSealingKeys(sig, address);
-      setState({ sealing: { address, key } });
+      // A second free signature proves to counterparties that these public keys are yours, so a middleman (even the server)
+      // cannot swap them. A wallet that refuses typed data still gets its keys; they are then published unsigned.
+      let binding: Hex | null = null;
+      try {
+        binding = await client.signTypedData({ account: address, ...keyBindingTypedData(address, key.x25519.pub, key.pq.publicKey) });
+      } catch (e) {
+        if (e instanceof UserCancelled) throw e;
+      }
+      setState({ sealing: { address, key, binding } });
       return key;
     },
   });
+}
+
+/** The wallet's signature over its sealing keys (unlocks them first if needed); null when the wallet did not sign. */
+export async function keyBinding(): Promise<Hex | null> {
+  await sealingKeys();
+  return state.sealing?.binding ?? null;
 }
 
 export async function refreshBalance(): Promise<void> {
