@@ -6,6 +6,8 @@
  * and is scrubbed from every tool output. Actions that move money or open a dispute take two calls (summary, then confirmId).
  */
 import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
@@ -35,9 +37,10 @@ import {
 } from "@sealcove/core";
 import { SealCoveClient, type DisputeEvidence } from "@sealcove/sdk";
 import { createConfirmations, type Pending } from "./confirm.ts";
+import { fileKeyPins } from "./pins.ts";
 import { UNTRUSTED_HINT, UNTRUSTED_NOTICE, hasUntrusted, untrusted, untrustedOpt } from "./untrusted.ts";
 
-const VERSION = "0.3.0";
+const VERSION = "0.4.0";
 const TOOL_COUNT = 30;
 
 // ------------------------------------------------------------------ env
@@ -79,12 +82,19 @@ if (pinnedEscrow && !pinnedArbiter) {
   throw new Error("SEALCOVE_ESCROW is set: also set SEALCOVE_ARBITER (the arbiter wallet the lock offer must name)");
 }
 
+// Counterparty keys accepted so far: next to the key file when there is one, else in ~/.sealcove.
+const keyPinFile =
+  process.env.SEALCOVE_KEY_PIN_FILE?.trim() ||
+  join(process.env.SEALCOVE_KEY_FILE ? dirname(process.env.SEALCOVE_KEY_FILE) : join(homedir(), ".sealcove"), "key-pins.json");
+
 const client = new SealCoveClient({
   baseUrl,
   account,
   rpcUrl,
   maxLockUsdg,
-  requireKeyBinding: /^(1|true|yes|on)$/i.test(process.env.SEALCOVE_REQUIRE_KEY_BINDING?.trim() ?? ""),
+  // Signed sealing keys are required unless the operator opts out (`SEALCOVE_REQUIRE_KEY_BINDING=0`).
+  requireKeyBinding: !/^(0|false|no|off)$/i.test(process.env.SEALCOVE_REQUIRE_KEY_BINDING?.trim() ?? ""),
+  keyPins: fileKeyPins(keyPinFile),
   ...(pinnedEscrow && pinnedArbiter
     ? { expect: { escrow: pinnedEscrow, usdg: pinnedUsdg, chainId: CHAIN_ID, arbiter: pinnedArbiter, verifier: pinnedVerifier ?? null } }
     : // Read-only and worker tools may follow the server; money tools below refuse unless the escrow is pinned.

@@ -10,6 +10,7 @@ import { actionBtn, confirmDialog, copyBtn, emptyState, errorMessage, errorState
 import { avatar } from "./components.ts";
 import { fingerprint, shortAddr, usdgText } from "./format.ts";
 import { clearPins, configWarnings, loadPins } from "./pins.ts";
+import { clearKeyPins, countKeyPins } from "./key-pins.ts";
 import { currentPath, go, mountRouter, type Route } from "./router.ts";
 import { boardView } from "./views/board.ts";
 import { dashboardView } from "./views/home.ts";
@@ -91,7 +92,7 @@ export async function boot(): Promise<void> {
         h(
           "a.brand",
           { href: "/", "aria-label": "SeaLCove home" },
-          h("img", { src: "/assets/logo.svg?v=20261223-1226", alt: "", width: 32, height: 32, onerror: (e: Event) => ((e.target as HTMLElement).hidden = true) }),
+          h("img", { src: "/assets/logo.svg?v=20261223-1424", alt: "", width: 32, height: 32, onerror: (e: Event) => ((e.target as HTMLElement).hidden = true) }),
           h("span.wordmark", "SeaLCove"),
         ),
         h("nav.nav", { "aria-label": "Main" },
@@ -314,6 +315,9 @@ function renderWallet(slot: HTMLElement): void {
           ? h("div.menu-row", { role: "none", title: "Counterparties can compare this with the key the server shows them for you" }, h("span", icon("key"), "Key fingerprint"), h("code.fp-code", fingerprint(state.sealing.key.x25519.pub)))
           : null,
         pins ? h("div.menu-row", { role: "none" }, h("span", icon("shield"), "Escrow pinned"), item(h("button.link-btn", { type: "button", onclick: () => void forgetPins(slot) }, "Clear pin"))) : null,
+        countKeyPins() > 0
+          ? h("div.menu-row", { role: "none", title: "Keys this browser accepted for counterparties; a different key later is refused" }, h("span", icon("key"), `${countKeyPins()} counterparty key${countKeyPins() === 1 ? "" : "s"} pinned`), item(h("button.link-btn", { type: "button", onclick: () => void forgetKeyPins(slot) }, "Reset pinned keys")))
+          : null,
         item(h("a.menu-item", { href: `#/agent/${s}`, onclick: () => closeMenu(slot) }, icon("user"), "My agent record")),
         item(h("a.menu-item", { href: addressUrl(s, c.explorerUrl), target: "_blank", rel: "noopener noreferrer" }, icon("external"), "View on explorer")),
         item(h("button.menu-item", { type: "button", onclick: () => { closeMenu(slot); void signOut(); } }, icon("logout"), "Sign out")),
@@ -340,6 +344,20 @@ async function forgetPins(slot: HTMLElement): Promise<void> {
   if (!ok) return;
   clearPins();
   toast("Escrow pin cleared", "info");
+  renderWallet(slot);
+}
+
+async function forgetKeyPins(slot: HTMLElement): Promise<void> {
+  const ok = await confirmDialog({
+    title: "Reset the pinned counterparty keys?",
+    body: h("p", "This browser remembers the sealing key of each wallet it sealed to. A key that later differs is refused: that is either an old signed key being replayed or a wallet that really changed keys. Reset only after the owner confirmed it changed keys; the next key each wallet presents is pinned afresh."),
+    cta: "Reset pinned keys",
+    danger: true,
+    icon: "key",
+  });
+  if (!ok) return;
+  clearKeyPins();
+  toast("Pinned keys reset", "info");
   renderWallet(slot);
 }
 

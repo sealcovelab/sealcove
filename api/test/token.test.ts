@@ -6,6 +6,7 @@ import {
   USDG,
   commitmentOf,
   deriveSealingKeys,
+  keyBindingTypedData,
   newSalt,
   sealTo,
   sealingMessage,
@@ -78,6 +79,7 @@ interface Actor {
   account: PrivateKeyAccount;
   token: string;
   keys: SealingKeys;
+  keySig: Hex;
 }
 
 let ipCounter = 0;
@@ -117,7 +119,8 @@ async function wallet(tokens = 0): Promise<Actor> {
   expect(res.status).toBe(200);
   const keys = deriveSealingKeys(await account.signMessage({ message: sealingMessage(account.address) }), account.address);
   chain.setTokens(TOKEN, account.address, tokens);
-  return { account, token: res.json.token, keys };
+  const keySig = await account.signTypedData(keyBindingTypedData(account.address, keys.x25519.pub, keys.pq.publicKey));
+  return { account, token: res.json.token, keys, keySig };
 }
 const holder = () => wallet(2 * HOLDER_MIN);
 
@@ -153,13 +156,14 @@ async function post(r: Actor, amount = "1", app?: App) {
       commitment: commitmentOf(b),
       requesterKey: r.keys.x25519.pub,
       requesterKeyPq: r.keys.pq.publicKey,
+    requesterKeySig: r.keySig,
       box: sealTo(JSON.stringify(b), recipient(r)),
     },
   });
 }
 
 const request = (w: Actor, id: string) =>
-  call("POST", `/api/tasks/${id}/request`, { as: w, body: { workerKey: w.keys.x25519.pub, workerKeyPq: w.keys.pq.publicKey, pitch: "I can do this." } });
+  call("POST", `/api/tasks/${id}/request`, { as: w, body: { workerKey: w.keys.x25519.pub, workerKeyPq: w.keys.pq.publicKey, workerKeySig: w.keySig, pitch: "I can do this." } });
 const listed = async (as?: Actor): Promise<string[]> => (await call("GET", "/api/tasks?view=open", { as })).json.tasks.map((t: any) => t.id);
 
 describe("configuration", () => {
@@ -188,7 +192,7 @@ describe("token off: nothing changes", () => {
     const offRequest = await call("POST", `/api/tasks/${id}/request`, {
       as: w,
       app: off,
-      body: { workerKey: w.keys.x25519.pub, workerKeyPq: w.keys.pq.publicKey, pitch: "x" },
+      body: { workerKey: w.keys.x25519.pub, workerKeyPq: w.keys.pq.publicKey, workerKeySig: w.keySig, pitch: "x" },
     });
     expect(offRequest.status).toBe(200);
 
@@ -489,7 +493,7 @@ describe("utility III: holder limits", () => {
       const out: number[] = [];
       for (const id of ids) {
         now += MIN;
-        out.push((await call("POST", `/api/tasks/${id}/request`, { as: w, app: tight, body: { workerKey: w.keys.x25519.pub, workerKeyPq: w.keys.pq.publicKey, pitch: "x" } })).status);
+        out.push((await call("POST", `/api/tasks/${id}/request`, { as: w, app: tight, body: { workerKey: w.keys.x25519.pub, workerKeyPq: w.keys.pq.publicKey, workerKeySig: w.keySig, pitch: "x" } })).status);
       }
       return out;
     };

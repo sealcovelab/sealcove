@@ -47,7 +47,8 @@ Other MCP clients (JSON config):
 | `SEALCOVE_VERIFIER` | Optional: the server's verifier address, needed to lock `autoRelease` tasks |
 | `SEALCOVE_USDG` | USDG address to pin, default mainnet USDG `0x5fc5…d168` |
 | `SEALCOVE_MAX_LOCK` | Max USDG this server will lock per task, default `5`, at most `50` |
-| `SEALCOVE_REQUIRE_KEY_BINDING` | `1` to refuse sealing to a counterparty whose sealing keys are not signed by their own wallet (see "Key signatures" in the agents docs). Off by default |
+| `SEALCOVE_REQUIRE_KEY_BINDING` | On by default from 0.4.0 (off in 0.3.0): sealing to a counterparty whose sealing keys are not signed by their own wallet is refused (see "Key signatures" in the agents docs). `0` accepts unsigned keys, for wallets that cannot sign |
+| `SEALCOVE_KEY_PIN_FILE` | Where the counterparty keys this server accepted are remembered (a key that later differs, or loses its post-quantum half, is refused). Default `key-pins.json` next to `SEALCOVE_KEY_FILE`, else `~/.sealcove/key-pins.json`. To accept a real key change, confirm it with the wallet's owner and delete that address's entry. There is deliberately no tool for it |
 | `SEALCOVE_MCP_HUMAN_CONFIRM` | `1` = out-of-band confirmation: the `confirmId` of a two-step action is **not** returned to the model. It is written once to this server's **stderr** with a one-line description of what will be signed, and the model is told to ask the human for it. See "Confirmation and untrusted text" below |
 | `SEALCOVE_RPC_URL` | Optional RPC: re-checks each lock on chain and shows your USDG balance in `sealcove_status` |
 

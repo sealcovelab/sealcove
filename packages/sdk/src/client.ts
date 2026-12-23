@@ -21,6 +21,7 @@ import {
   checkBriefAgainstTask,
   checkKeyBinding,
   keyBindingTypedData,
+  memoryKeyPins,
   checkLockOffer,
   commitmentOf,
   decodePaymentRequired,
@@ -67,6 +68,7 @@ import {
   type Receipt,
   type SealRecipient,
   type SealingKey,
+  type KeyPinStore,
   type SealingKeys,
   type Stats,
   type FinishedPage,
@@ -126,11 +128,18 @@ export interface SealCoveClientOptions {
   /** Lower per-lock ceiling than the 50 USDG pilot cap (decimal USDG string). */
   maxLockUsdg?: string;
   /**
-   * Refuse to seal anything to a counterparty (the worker you approve, the requester you deliver to, the arbiter) whose
-   * sealing keys are not signed by their own wallet. Off by default so wallets that never signed (older clients,
-   * contract wallets) still work; a signature that is present must always verify, with or without this.
+   * Refuses to seal anything to a counterparty (the worker you approve, the requester you deliver to, the arbiter) whose
+   * sealing keys are not signed by their own wallet. On by default. Set `false` only to work with wallets that cannot
+   * sign (ECDSA only: contract wallets) or clients older than 0.3; a signature that is present must verify either way.
    */
   requireKeyBinding?: boolean;
+  /**
+   * Where the keys last accepted for each counterparty are remembered. A key that later differs (a replayed older signed
+   * binding, or a wallet that changed keys), or that lost its post-quantum half, is refused until the pin is removed
+   * (`forgetKeyPin`). Defaults to a store that lasts as long as this client; pass a persistent one (the MCP server keeps
+   * a file) so pins survive restarts.
+   */
+  keyPins?: KeyPinStore;
   /** Fetch implementation (tests). */
   fetch?: typeof fetch;
 }
@@ -405,6 +414,7 @@ export class SealCoveClient {
   private signingIn: Promise<string> | null = null;
   private sealing: Promise<SealingKeys> | null = null;
   private binding: Promise<Hex> | null = null;
+  private readonly keyPinStore: KeyPinStore;
   private cfg: Promise<AppConfig> | null = null;
   private chain: PublicClient | null = null;
 
@@ -423,6 +433,7 @@ export class SealCoveClient {
     this.account = opts.account;
     this.address = getAddress(opts.account.address);
     this.opts = opts;
+    this.keyPinStore = opts.keyPins ?? memoryKeyPins();
     this.fetchImpl = opts.fetch ?? fetch;
     if (opts.maxLockUsdg !== undefined && parseUsdg(normUsdg(opts.maxLockUsdg)) <= 0n) fail("maxLockUsdg must be positive");
   }
@@ -529,6 +540,19 @@ export class SealCoveClient {
       });
     }
     return this.sealing;
+  }
+
+  /**
+   * Removes the pinned keys of a counterparty, after you confirmed with them that their wallet really changed keys.
+   * The next key it presents is pinned afresh.
+   */
+  forgetKeyPin(owner: string): void {
+    this.keyPinStore.delete(getAddress(owner));
+  }
+
+  /** The signature and pin check before anything is sealed to a counterparty's keys (`checkKeyBinding`). */
+  private trustKeys(who: string, owner: Address, key: Hex, keyPq: Hex | null, sig: Hex | null | undefined): Promise<unknown> {
+    return checkKeyBinding(who, owner, key, keyPq, sig, this.opts.requireKeyBinding ?? true, this.keyPinStore);
   }
 
   /**
@@ -816,7 +840,7 @@ export class SealCoveClient {
     if (!req) fail(`no request from ${worker} on task ${id}`);
     const { plaintext, brief } = await this.openOwnBrief(detail, "brief-requester");
     checkBriefAgainstTask(brief, detail.task);
-    await checkKeyBinding("the worker", req!.worker, req!.workerKey, req!.workerKeyPq, req!.workerKeySig, this.opts.requireKeyBinding);
+    await this.trustKeys("the worker", req!.worker, req!.workerKey, req!.workerKeyPq, req!.workerKeySig);
     const box = sealTo(plaintext, { pub: req!.workerKey, pqPub: req!.workerKeyPq ?? undefined });
     const task = (await this.call<{ task: PublicTask }>("POST", this.taskPath(id, "/approve"), { body: { worker: req!.worker, box } })).task;
     // The server records who is paid: it must be exactly the wallet (and key) that was chosen, never another one.
@@ -1157,7 +1181,7 @@ export class SealCoveClient {
     const agreementId = this.localAgreementId(task, brief, index, pins);
     const validBefore = await this.signatureValidBefore();
     const signature = await this.account.signTypedData(deliverTypedData(pins.chainId, pins.escrow, agreementId, receiptHash, validBefore));
-    await checkKeyBinding("the requester", task.requester, task.requesterKey, task.requesterKeyPq, task.requesterKeySig, this.opts.requireKeyBinding);
+    await this.trustKeys("the requester", task.requester, task.requesterKey, task.requesterKeyPq, task.requesterKeySig);
     const box = sealTo(plaintext, { pub: task.requesterKey, pqPub: task.requesterKeyPq ?? undefined });
     return (await this.call<{ task: PublicTask }>("POST", this.milestonePath(id, index, "deliver"), { body: { box, receipt, signature, validBefore: String(validBefore) } })).task;
   }
@@ -1340,7 +1364,7 @@ export class SealCoveClient {
     if (!c.arbiterKey) fail("the arbiter has not published sealing keys yet; evidence cannot be sealed to it");
     const pinned = this.opts.expect?.arbiterKeyPq;
     if (pinned && c.arbiterKeyPq?.toLowerCase() !== pinned.toLowerCase()) fail("the arbiter's post-quantum key differs from the pinned one");
-    await checkKeyBinding("the arbiter", c.arbiter, c.arbiterKey!, c.arbiterKeyPq, c.arbiterKeySig, this.opts.requireKeyBinding);
+    await this.trustKeys("the arbiter", c.arbiter, c.arbiterKey!, c.arbiterKeyPq, c.arbiterKeySig);
     return { pub: c.arbiterKey!, pqPub: c.arbiterKeyPq ?? undefined };
   }
 

@@ -6,7 +6,7 @@ import { cfg, sameAddr, state } from "../state.ts";
 import { CATEGORY_LABEL, hoursText, nowSec, shortAddr, shortHash, usdgText, utcDate, utcTime } from "../format.ts";
 import { actionBtn, emptyState, errorState, extLink, liveCountdown, liveRel, pill, poll, skelLines } from "../ui.ts";
 import { arbiterKeysCard, avatar, bigStat, pageHead } from "../components.ts";
-import { keysRegistered } from "../arbiter-model.ts";
+import { keysReady } from "../arbiter-model.ts";
 import { signIn } from "../wallet.ts";
 import { buildHome, type ActionItem, type ActionKind } from "../home-model.ts";
 import { newestOpen, paidTiles } from "../dashboard-model.ts";
@@ -155,13 +155,13 @@ export const dashboardView: View = (_p, ctx) => {
       h("span.muted.small", "Signed in as ", h("code", shortAddr(me)), " · updated ", h("span.last-updated", liveRel(stamp)), " · refreshes about every 30 s"),
     );
     const partial = data.truncated ? h("p.note.note-warn", icon("info"), " You have more tasks than the overview loads, so the totals below are partial. The full lists are under My tasks and My work.") : null;
-    const keysMissing = isArbiter && !keysRegistered(cfg());
+    const keysMissing = isArbiter && !keysReady(cfg());
     const arbiterStrip = isArbiter
       ? h(
           `a.panel.home-arbiter${keysMissing ? ".keys-missing" : ""}`,
           { href: "#/arbiter" },
           icon("scale"),
-          h("span", h("b", "Open disputes"), h("small.muted", keysMissing ? " keys not registered: requesters cannot open disputes yet" : " waiting for your ruling")),
+          h("span", h("b", "Open disputes"), h("small.muted", keysMissing ? " keys not registered or not signed: requesters cannot open disputes yet" : " waiting for your ruling")),
           h("strong.mono", keysMissing || data.disputes === null ? "—" : String(data.disputes)),
           icon("arrow"),
         )

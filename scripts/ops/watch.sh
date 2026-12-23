@@ -58,13 +58,17 @@ fi
 # --- extra checks: arbiter keys, backups, disk, sibling units ---
 if [ -n "$cfg" ] && [ "$(jq -r '.arbiterKeyPq // empty' <<<"$cfg")" = "" ]; then
   problems+=("arbiter has not registered sealing keys: disputes are unavailable (sign in as the arbiter wallet and register keys in the app)")
+elif [ -n "$cfg" ] && [ "$(jq -r '.arbiterKeySig // empty' <<<"$cfg")" = "" ]; then
+  # Clients refuse unsigned keys by default, so an unsigned arbiter key means nobody can open a dispute with them.
+  problems+=("arbiter sealing keys are registered but not signed: SDK, MCP and the app refuse them, so disputes are unavailable (open the arbiter page and click Unlock keys)")
 fi
 BK="$HOME/.sealcove/db-backups"
 if [ -z "$(find "$BK" -name 'sealcove-*.db.gz' -mmin -150 2>/dev/null | head -1)" ]; then
   problems+=("no database backup newer than 150 minutes in $BK")
 fi
 used="$(df --output=pcent / | tail -1 | tr -dc 0-9)"
-[ "${used:-0}" -lt "${MAX_DISK_PCT:-95}" ] || problems+=("root filesystem is ${used}% full")
+# The disk alarm is off unless MAX_DISK_PCT is set (a shared host's disk is not this service's to police); e.g. MAX_DISK_PCT=95.
+[ "${MAX_DISK_PCT:-0}" -le 0 ] || [ "${used:-0}" -lt "$MAX_DISK_PCT" ] || problems+=("root filesystem is ${used}% full")
 # off-box backups are only expected once ~/.sealcove/offsite.env exists (see offsite-backup.sh)
 if [ -f "$HOME/.sealcove/offsite.env" ] && [ -z "$(find "$HOME/.sealcove/.offsite-ok" -mmin "-${MAX_OFFSITE_MIN:-200}" 2>/dev/null)" ]; then
   problems+=("no verified off-box backup in the last ${MAX_OFFSITE_MIN:-200} minutes (journalctl -u sealcove-offsite)")

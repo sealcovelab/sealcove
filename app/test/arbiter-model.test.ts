@@ -13,11 +13,13 @@ describe("arbiter model", () => {
   });
 
   test("the onboarding card is for the arbiter wallet, signed in, without keys: nobody else, never once registered", () => {
-    const none = { arbiter: ARB as `0x${string}`, arbiterKey: null, arbiterKeyPq: null };
+    const none = { arbiter: ARB as `0x${string}`, arbiterKey: null, arbiterKeyPq: null, arbiterKeySig: null };
     expect(needsKeys(ARB.toLowerCase(), none)).toBe(true);
     expect(needsKeys(null, none)).toBe(false);
     expect(needsKeys("0x0000000000000000000000000000000000000002", none)).toBe(false);
-    expect(needsKeys(ARB, { ...none, arbiterKey: KEY as `0x${string}`, arbiterKeyPq: PQ as `0x${string}` })).toBe(false);
+    const registered = { ...none, arbiterKey: KEY as `0x${string}`, arbiterKeyPq: PQ as `0x${string}` };
+    expect(needsKeys(ARB, registered)).toBe(true); // registered but unsigned: clients refuse them
+    expect(needsKeys(ARB, { ...registered, arbiterKeySig: `0x${"11".repeat(65)}` })).toBe(false);
   });
 
   test("the chain check reports a match in any letter case and every difference in full", () => {

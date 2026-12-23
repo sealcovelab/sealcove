@@ -6,9 +6,12 @@ import { sameAddr } from "./state.ts";
 
 export const keysRegistered = (c: Pick<AppConfig, "arbiterKey" | "arbiterKeyPq">): boolean => !!c.arbiterKey && !!c.arbiterKeyPq;
 
-/** The signed-in wallet is the arbiter and has not published sealing keys: requesters cannot open disputes yet. */
-export function needsKeys(session: string | null, c: Pick<AppConfig, "arbiter" | "arbiterKey" | "arbiterKeyPq">): boolean {
-  return sameAddr(session, c.arbiter) && !keysRegistered(c);
+/** Registered and signed by the arbiter wallet: only then do clients (which require the signature) seal evidence to them. */
+export const keysReady = (c: Pick<AppConfig, "arbiterKey" | "arbiterKeyPq" | "arbiterKeySig">): boolean => keysRegistered(c) && !!c.arbiterKeySig;
+
+/** The signed-in wallet is the arbiter and its sealing keys are missing or unsigned: requesters cannot open disputes yet. */
+export function needsKeys(session: string | null, c: Pick<AppConfig, "arbiter" | "arbiterKey" | "arbiterKeyPq" | "arbiterKeySig">): boolean {
+  return sameAddr(session, c.arbiter) && !keysReady(c);
 }
 
 export interface ChainCheck {

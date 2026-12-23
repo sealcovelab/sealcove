@@ -47,6 +47,7 @@ import { getAddress, zeroHash } from "viem";
 import { api, errorOf } from "./api.ts";
 import { cfg, sameAddr, setState, state, subscribe } from "./state.ts";
 import { keyBinding, sealingKeys, signer } from "./wallet.ts";
+import { browserKeyPins } from "./key-pins.ts";
 import { ensurePins, type Pins } from "./pins.ts";
 import { nowSec, shortAddr } from "./format.ts";
 import { InputError } from "./ui.ts";
@@ -105,10 +106,23 @@ export async function openBrief(d: TaskDetail): Promise<{ brief: Brief; text: st
   return out;
 }
 
+/**
+ * Before anything is sealed to a counterparty's key: their wallet's signature over it must verify (this app requires one),
+ * and the key must be the one this browser pinned earlier. Say where to reset the pins when that is what stopped us.
+ */
+async function trustKeys(who: string, owner: Hex, key: Hex, keyPq: Hex | null, sig: Hex | null | undefined): Promise<void> {
+  try {
+    await checkKeyBinding(who, owner, key, keyPq, sig, true, browserKeyPins);
+  } catch (e) {
+    const message = e instanceof Error ? e.message : String(e);
+    throw new Error(/pinned|post-quantum key since/.test(message) ? `${message}. In this browser: account menu, "Reset pinned keys".` : message);
+  }
+}
+
 /** Re-seals the (verified) brief to the worker's key and approves them. */
 export async function approve(d: TaskDetail, req: TaskRequest): Promise<void> {
   const { text } = await openBrief(d);
-  await checkKeyBinding("The agent", req.worker, req.workerKey, req.workerKeyPq, req.workerKeySig);
+  await trustKeys("The agent", req.worker, req.workerKey, req.workerKeyPq, req.workerKeySig);
   const box = sealTo(text, { pub: req.workerKey, pqPub: req.workerKeyPq ?? undefined });
   await api.approve(d.task.id, req.worker, box);
   localStorage.setItem(approvedKey(d.task.id), getAddress(req.worker));
@@ -260,7 +274,7 @@ export async function deliver(d: TaskDetail, index: number, input: DeliverInput)
   // The escrow accepts each receipt hash once per agreement, so a byte-identical redelivery can never land.
   if (m.receipt && receiptHashOf(m.receipt).toLowerCase() === receiptHash.toLowerCase())
     throw new Error("This is identical to your last delivery (same content, receipt note and verifier). The escrow accepts each receipt only once — change the notes, files, links or receipt note, then deliver again.");
-  await checkKeyBinding("The requester", d.task.requester, d.task.requesterKey, d.task.requesterKeyPq, d.task.requesterKeySig);
+  await trustKeys("The requester", d.task.requester, d.task.requesterKey, d.task.requesterKeyPq, d.task.requesterKeySig);
   const box = sealTo(bytes, { pub: d.task.requesterKey, pqPub: d.task.requesterKeyPq ?? undefined });
   checkBoxSize(box, "delivery");
   const pins = await ensurePins();
@@ -376,7 +390,7 @@ export const REASON_MAX = 500;
 export async function arbiterRecipient(): Promise<{ pub: Hex; pqPub?: Hex }> {
   const c = cfg();
   if (!c.arbiterKey) throw new Error("The arbiter has not registered sealing keys yet, so evidence cannot be sealed to them.");
-  await checkKeyBinding("The arbiter", c.arbiter, c.arbiterKey, c.arbiterKeyPq, c.arbiterKeySig);
+  await trustKeys("The arbiter", c.arbiter, c.arbiterKey, c.arbiterKeyPq, c.arbiterKeySig);
   return { pub: c.arbiterKey, pqPub: c.arbiterKeyPq ?? undefined };
 }
 

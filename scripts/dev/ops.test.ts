@@ -196,10 +196,11 @@ describe("notify.sh", () => {
 // ---- watchdog ------------------------------------------------------------------------------------------------
 describe("watch.sh alerting", () => {
   let keysRegistered = false;
+  let keysSigned = true;
   let webhookLag: number | null = null;
   const api = Bun.serve({
     port: 0,
-    fetch: () => Response.json({ relayer: "0x1111111111111111111111111111111111111111", escrow: "0x2222222222222222222222222222222222222222", chainId: 4663, ...(keysRegistered ? { arbiterKeyPq: "0xabc" } : {}), webhooks: { oldestDueSeconds: webhookLag } }),
+    fetch: () => Response.json({ relayer: "0x1111111111111111111111111111111111111111", escrow: "0x2222222222222222222222222222222222222222", chainId: 4663, ...(keysRegistered ? { arbiterKeyPq: "0xabc", ...(keysSigned ? { arbiterKeySig: "0xdef" } : {}) } : {}), webhooks: { oldestDueSeconds: webhookLag } }),
   });
   afterAll(() => api.stop(true));
   const stubs = (h: string) => {
@@ -223,7 +224,8 @@ esac
     writeFileSync(join(dir, "systemctl"), "#!/bin/sh\necho active\n", { mode: 0o755 });
     return dir;
   };
-  const watch = (h: string) => run("watch.sh", [], {
+  const watch = (h: string, extra: Record<string, string> = {}) => run("watch.sh", [], {
+    ...extra,
     PATH: `${join(h, "stubs")}:${process.env.PATH!}`, API_URL: `http://127.0.0.1:${api.port}`, PUBLIC_CHECK_URL: "",
     TELEGRAM_BOT_TOKEN: TOKEN, TELEGRAM_CHAT_ID: "9", TELEGRAM_API_BASE: `http://127.0.0.1:${tg.port}`,
   }, h);
@@ -255,6 +257,29 @@ esac
     expect(sent.at(-1)!.get("text")).toContain("off-box backup");
     writeFileSync(join(h, ".sealcove", ".offsite-ok"), "");
     expect((await watch(h)).code).toBe(0);
+  });
+
+  test("a full disk is only a problem once MAX_DISK_PCT is set (a shared host's disk is not alarmed by default)", async () => {
+    const h = home(); stubs(h);
+    writeFileSync(join(h, ".sealcove", "db-backups", "sealcove-20261215T010000Z.db.gz"), "x");
+    keysRegistered = true; keysSigned = true; sent.length = 0;
+    const off = await watch(h);
+    expect({ code: off.code, err: off.err }).toEqual({ code: 0, err: "" }); // whatever the real disk says
+    const on = await watch(h, { MAX_DISK_PCT: "1" }); // every disk is more than 1% full
+    expect(on.code).toBe(1);
+    expect(on.err).toContain("root filesystem is");
+  });
+
+  test("arbiter keys that are registered but unsigned are a problem: clients refuse them", async () => {
+    const h = home(); stubs(h);
+    writeFileSync(join(h, ".sealcove", "db-backups", "sealcove-20261215T010000Z.db.gz"), "x");
+    sent.length = 0; keysRegistered = true; keysSigned = false;
+    const unsigned = await watch(h);
+    expect(unsigned.code).toBe(1);
+    expect(sent.at(-1)!.get("text")).toContain("registered but not signed");
+    keysSigned = true;
+    const healed = await watch(h);
+    expect({ code: healed.code, err: healed.err }).toEqual({ code: 0, err: "" });
   });
 
   test("a v2.1 escrow whose owner is the arbiter is a problem; a separate owner is not", async () => {

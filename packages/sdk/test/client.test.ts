@@ -15,6 +15,7 @@ import {
   decodePaymentHeader,
   deliverTypedData,
   deriveSealingKeys,
+  keyBindingTypedData,
   disputeTypedData,
   encodePaymentRequired,
   keyId,
@@ -56,8 +57,8 @@ interface Tamper {
   payee?: Address;
   arbiter?: Address;
   reviewWindow?: number;
-  /** Requests are served to the requester with another key under the worker's original signature. */
-  workerKey?: { key: Hex; keyPq: Hex | null };
+  /** Requests are served to the requester with these keys: under the worker's original signature, or under `sig` when given. */
+  workerKey?: { key: Hex; keyPq: Hex | null; sig?: Hex };
   /** The task is served to the worker with another requester key under the requester's original signature. */
   requesterKey?: { key: Hex; keyPq: Hex | null };
   /** `/api/config` serves another arbiter key under the arbiter's original signature. */
@@ -180,7 +181,7 @@ function fakeServer(o: FakeOptions = {}) {
       const rk = o.tamper?.requesterKey;
       const requests = rec.requests.map((r) => ({
         ...r,
-        ...(wk ? { workerKey: wk.key, workerKeyPq: wk.keyPq } : {}),
+        ...(wk ? { workerKey: wk.key, workerKeyPq: wk.keyPq, ...(wk.sig ? { workerKeySig: wk.sig } : {}) } : {}),
         ...(o.tamper?.dropKeySigs ? { workerKeySig: null } : {}),
       }));
       const served: PublicTask = {
@@ -491,11 +492,89 @@ describe("sealing-key signatures", () => {
     expect(server.calls.some((x) => x.path.endsWith("/dispute"))).toBe(false);
   });
 
-  test("an unsigned counterparty is accepted by default and refused with requireKeyBinding", async () => {
+  /** A requester, a worker and a second task on one server whose served worker keys the test can change between approvals. */
+  async function twoTasks(tamper: Tamper = {}) {
+    const server = fakeServer({ tamper });
+    const c = clients(server);
+    const post = async () =>
+      (
+        await c.requester.postTask({
+          summary: "Fake task", category: "code", spec: "secret spec", acceptance: "tests pass", verifier: null,
+          milestones: [{ title: "a", amountUsdg: "3" }], deadlineHours: 24,
+        })
+      ).task;
+    return { server, ...c, post, tamper };
+  }
+  const bindingFor = (worker: SealCoveClient, key: Hex, keyPq: Hex | null) =>
+    worker.account.signTypedData(keyBindingTypedData(worker.address, key, keyPq));
+
+  test("keys pinned on first sight are accepted again on the next task", async () => {
+    const t = await twoTasks();
+    for (let i = 0; i < 2; i++) {
+      const task = await t.post();
+      await t.worker.requestTask(task.id, "pick me");
+      expect((await t.requester.approve(task.id, t.worker.address)).worker).toBe(t.worker.address);
+    }
+  });
+
+  test("a validly signed but different key set (a replayed older binding) is refused until the pin is removed", async () => {
+    const t = await twoTasks();
+    const first = await t.post();
+    await t.worker.requestTask(first.id, "pick me");
+    await t.requester.approve(first.id, t.worker.address);
+
+    // The worker really signed this key set once (for instance with another client); the server replays it.
+    const old = deriveSealingKeys(`0x${"22".repeat(65)}` as Hex, t.worker.address);
+    t.tamper.workerKey = { key: old.x25519.pub, keyPq: old.pq.publicKey, sig: await bindingFor(t.worker, old.x25519.pub, old.pq.publicKey) };
+    const second = await t.post();
+    await t.worker.requestTask(second.id, "pick me");
+    await expect(t.requester.approve(second.id, t.worker.address)).rejects.toThrow(/differ from the ones this client pinned/);
+    expect(t.server.calls.some((c) => c.path === `/api/tasks/${second.id}/approve`)).toBe(false);
+
+    // After confirming with the owner, the pin is removed and the check passes: the approval now reaches the server (whose fake
+    // records the worker's real key, which the SDK then reports as different from the one it sealed to).
+    t.requester.forgetKeyPin(t.worker.address);
+    await expect(t.requester.approve(second.id, t.worker.address)).rejects.toThrow(/recorded a different sealing key/);
+    expect(t.server.calls.some((c) => c.path === `/api/tasks/${second.id}/approve`)).toBe(true);
+  });
+
+  test("a signed binding without the post-quantum key is a downgrade once the post-quantum key was seen", async () => {
+    const t = await twoTasks();
+    const first = await t.post();
+    await t.worker.requestTask(first.id, "pick me");
+    await t.requester.approve(first.id, t.worker.address);
+
+    const keys = await t.worker.sealingKeys();
+    t.tamper.workerKey = { key: keys.x25519.pub, keyPq: null, sig: await bindingFor(t.worker, keys.x25519.pub, null) }; // a real, older signature
+    const second = await t.post();
+    await t.worker.requestTask(second.id, "pick me");
+    await expect(t.requester.approve(second.id, t.worker.address)).rejects.toThrow(/dropped its post-quantum key/);
+  });
+
+  test("a wallet that gains a post-quantum key (signed) is accepted and the pin moves up", async () => {
+    const t = await twoTasks();
+    const keys = await t.worker.sealingKeys();
+    t.tamper.workerKey = { key: keys.x25519.pub, keyPq: null, sig: await bindingFor(t.worker, keys.x25519.pub, null) };
+    const first = await t.post();
+    await t.worker.requestTask(first.id, "pick me");
+    await t.requester.approve(first.id, t.worker.address); // pinned without a post-quantum key
+
+    t.tamper.workerKey = undefined; // the worker now publishes the full, signed set
+    const second = await t.post();
+    await t.worker.requestTask(second.id, "pick me");
+    expect((await t.requester.approve(second.id, t.worker.address)).worker).toBe(t.worker.address);
+    // and from now on losing it again is a downgrade
+    t.tamper.workerKey = { key: keys.x25519.pub, keyPq: null, sig: await bindingFor(t.worker, keys.x25519.pub, null) };
+    const third = await t.post();
+    await t.worker.requestTask(third.id, "pick me");
+    await expect(t.requester.approve(third.id, t.worker.address)).rejects.toThrow(/dropped its post-quantum key/);
+  });
+
+  test("an unsigned counterparty is refused by default and accepted only when signatures are not required", async () => {
     const server = fakeServer({ tamper: { dropKeySigs: true } });
     const opts = { baseUrl: BASE, fetch: server.fetch, expect: pins };
-    const lenient = new SealCoveClient({ ...opts, account: privateKeyToAccount(REQUESTER_KEY) });
-    const strict = new SealCoveClient({ ...opts, account: privateKeyToAccount(REQUESTER_KEY), requireKeyBinding: true });
+    const lenient = new SealCoveClient({ ...opts, account: privateKeyToAccount(REQUESTER_KEY), requireKeyBinding: false });
+    const strict = new SealCoveClient({ ...opts, account: privateKeyToAccount(REQUESTER_KEY) });
     const worker = new SealCoveClient({ ...opts, account: privateKeyToAccount(WORKER_KEY) });
     const input = {
       summary: "Fake task", category: "code" as const, spec: "secret spec", acceptance: "tests pass", verifier: null,
@@ -542,7 +621,8 @@ describe("post-quantum sealing", () => {
     // A legacy worker publishes only its X25519 key.
     const wk = await worker.sealingKeys();
     await (worker as unknown as { call: (m: string, p: string, o: unknown) => Promise<unknown> }).call("POST", `/api/tasks/${posted.id}/request`, {
-      body: { workerKey: wk.x25519.pub, pitch: "legacy" },
+      // A wallet without a PQ key signs `0x` in the post-quantum slot.
+      body: { workerKey: wk.x25519.pub, workerKeySig: await workerAcct.signTypedData(keyBindingTypedData(worker.address, wk.x25519.pub, null)), pitch: "legacy" },
     });
     await requester.approve(posted.id, worker.address);
     const box = (await worker.getTask(posted.id)).boxes.find((b) => b.kind === "brief-worker")!;

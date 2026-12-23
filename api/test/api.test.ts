@@ -102,6 +102,8 @@ interface Actor {
   account: PrivateKeyAccount;
   token: string;
   keys: SealingKeys;
+  /** The wallet's signature over its own sealing keys: every key a client publishes must carry one. */
+  keySig: Hex;
 }
 
 let ipCounter = 0;
@@ -154,7 +156,9 @@ async function actor(key: Hex): Promise<Actor> {
   const res = await call("POST", "/api/auth/verify?token=1", { body: await siwe(account) });
   expect(res.status).toBe(200);
   const sealingSig = await account.signMessage({ message: sealingMessage(account.address) });
-  return { account, token: res.json.token, keys: deriveSealingKeys(sealingSig, account.address) };
+  const keys = deriveSealingKeys(sealingSig, account.address);
+  const keySig = await account.signTypedData(keyBindingTypedData(account.address, keys.x25519.pub, keys.pq.publicKey));
+  return { account, token: res.json.token, keys, keySig };
 }
 
 /** Signs in again (sessions last 7 days; tests move the clock further than that). */
@@ -202,6 +206,7 @@ function postBody(r: Actor, brief: Brief, overrides: Record<string, unknown> = {
     commitment: commitmentOf(brief),
     requesterKey: r.keys.x25519.pub,
     requesterKeyPq: r.keys.pq.publicKey,
+    requesterKeySig: r.keySig,
     box: sealTo(JSON.stringify(brief), recipient(r)),
     ...overrides,
   };
@@ -284,6 +289,7 @@ async function scenario(
     body: {
       workerKey: w.keys.x25519.pub,
       workerKeyPq: w.keys.pq.publicKey,
+      workerKeySig: w.keySig,
       pitch: "I read papers fast.",
       ...(o.agentId ? { agentId: o.agentId } : {}),
     },
@@ -512,7 +518,13 @@ describe("posting and requesting", () => {
     // A requester without a PQ key still posts with a v1 box.
     const legacy = await call("POST", "/api/tasks", {
       token: r.token,
-      body: { ...base, requesterKeyPq: undefined, box: sealTo(JSON.stringify(brief), { pub: r.keys.x25519.pub }) },
+      body: {
+        ...base,
+        requesterKeyPq: undefined,
+        // The signature covers exactly the keys published, so a wallet without a PQ key signs `0x` in its place.
+        requesterKeySig: await r.account.signTypedData(keyBindingTypedData(r.account.address, r.keys.x25519.pub, null)),
+        box: sealTo(JSON.stringify(brief), { pub: r.keys.x25519.pub }),
+      },
     });
     expect(legacy.status).toBe(200);
     expect(legacy.json.task.requesterKeyPq).toBeNull();
@@ -523,7 +535,7 @@ describe("posting and requesting", () => {
     const asArbiter = await call("POST", "/api/tasks", { token: arbiter.token, body: postBody(arbiter, brief) });
     expect(asArbiter.status).toBe(403);
     const s = await scenario({ lock: false });
-    const req = (a: Actor) => call("POST", `/api/tasks/${s.task.id}/request`, { token: a.token, body: { workerKey: a.keys.x25519.pub } });
+    const req = (a: Actor) => call("POST", `/api/tasks/${s.task.id}/request`, { token: a.token, body: { workerKey: a.keys.x25519.pub, workerKeyPq: a.keys.pq.publicKey, workerKeySig: a.keySig } });
     expect((await req(arbiter)).status).toBe(403);
     const verifier = await actor(KEYS.verifier);
     expect((await req(verifier)).status).toBe(403);
@@ -553,25 +565,25 @@ describe("posting and requesting", () => {
     const posted = await postTask(r, makeBrief(["1"]));
     const path = `/api/tasks/${posted.task.id}/request`;
     const w = await fresh();
-    expect((await call("POST", path, { token: r.token, body: { workerKey: r.keys.x25519.pub } })).status).toBe(403);
+    expect((await call("POST", path, { token: r.token, body: { workerKey: r.keys.x25519.pub, workerKeyPq: r.keys.pq.publicKey, workerKeySig: r.keySig } })).status).toBe(403);
     expect((await call("POST", path, { token: w.token, body: { workerKey: w.keys.x25519.pub, workerKeyPq: "0x12" } })).status).toBe(400);
-    expect((await call("POST", path, { token: w.token, body: { workerKey: w.keys.x25519.pub, agentId: "abc" } })).status).toBe(400);
+    expect((await call("POST", path, { token: w.token, body: { workerKey: w.keys.x25519.pub, workerKeyPq: w.keys.pq.publicKey, workerKeySig: w.keySig, agentId: "abc" } })).status).toBe(400);
     // Unknown agent id, and an agent id somebody else owns.
-    expect((await call("POST", path, { token: w.token, body: { workerKey: w.keys.x25519.pub, agentId: "4242" } })).status).toBe(422);
+    expect((await call("POST", path, { token: w.token, body: { workerKey: w.keys.x25519.pub, workerKeyPq: w.keys.pq.publicKey, workerKeySig: w.keySig, agentId: "4242" } })).status).toBe(422);
     chain.agentOwners.set("4243", r.account.address);
-    expect((await call("POST", path, { token: w.token, body: { workerKey: w.keys.x25519.pub, agentId: "4243" } })).status).toBe(422);
+    expect((await call("POST", path, { token: w.token, body: { workerKey: w.keys.x25519.pub, workerKeyPq: w.keys.pq.publicKey, workerKeySig: w.keySig, agentId: "4243" } })).status).toBe(422);
     chain.agentOwners.set("4244", chain.relayer);
-    expect((await call("POST", path, { token: w.token, body: { workerKey: w.keys.x25519.pub, agentId: "4244" } })).status).toBe(422);
+    expect((await call("POST", path, { token: w.token, body: { workerKey: w.keys.x25519.pub, workerKeyPq: w.keys.pq.publicKey, workerKeySig: w.keySig, agentId: "4244" } })).status).toBe(422);
     chain.agentOwners.set("4245", w.account.address);
     const ok = await call("POST", path, {
       token: w.token,
-      body: { workerKey: w.keys.x25519.pub, workerKeyPq: w.keys.pq.publicKey, agentId: "004245", pitch: "ok" },
+      body: { workerKey: w.keys.x25519.pub, workerKeyPq: w.keys.pq.publicKey, workerKeySig: w.keySig, agentId: "004245", pitch: "ok" },
     });
     expect(ok.status).toBe(200);
-    expect((await call("POST", path, { token: w.token, body: { workerKey: w.keys.x25519.pub } })).status).toBe(409);
+    expect((await call("POST", path, { token: w.token, body: { workerKey: w.keys.x25519.pub, workerKeyPq: w.keys.pq.publicKey, workerKeySig: w.keySig } })).status).toBe(409);
     const detail: TaskDetail = (await call("GET", `/api/tasks/${posted.task.id}`, { token: r.token })).json;
     expect(detail.requests).toEqual([
-      { worker: w.account.address, workerKey: w.keys.x25519.pub, workerKeyPq: w.keys.pq.publicKey, workerKeySig: null, agentId: "4245", pitch: "ok", createdAt: now },
+      { worker: w.account.address, workerKey: w.keys.x25519.pub, workerKeyPq: w.keys.pq.publicKey, workerKeySig: w.keySig, agentId: "4245", pitch: "ok", createdAt: now },
     ]);
   });
 
@@ -583,7 +595,7 @@ describe("posting and requesting", () => {
     chain.agentOwners.set("77", w.account.address);
     await call("POST", `/api/tasks/${posted.task.id}/request`, {
       token: w.token,
-      body: { workerKey: w.keys.x25519.pub, workerKeyPq: w.keys.pq.publicKey, agentId: "77" },
+      body: { workerKey: w.keys.x25519.pub, workerKeyPq: w.keys.pq.publicKey, workerKeySig: w.keySig, agentId: "77" },
     });
     const approve = (box: string, token = r.token) =>
       call("POST", `/api/tasks/${posted.task.id}/approve`, { token, body: { worker: w.account.address, box } });
@@ -782,21 +794,21 @@ describe("review window: dispute, respond, arbiter, claim", () => {
   beforeAll(async () => {
     // The arbiter publishes the keys evidence is sealed to.
     expect(
-      (await call("POST", "/api/arbiter/key", { token: arbiter.token, body: { key: arbiter.keys.x25519.pub, keyPq: arbiter.keys.pq.publicKey } })).status,
+      (await call("POST", "/api/arbiter/key", { token: arbiter.token, body: { key: arbiter.keys.x25519.pub, keyPq: arbiter.keys.pq.publicKey, keySig: arbiter.keySig } })).status,
     ).toBe(200);
   });
 
   test("the arbiter key endpoint is arbiter-only, validates, and is idempotent; config publishes the keys", async () => {
-    const body = { key: arbiter.keys.x25519.pub, keyPq: arbiter.keys.pq.publicKey };
+    const body = { key: arbiter.keys.x25519.pub, keyPq: arbiter.keys.pq.publicKey, keySig: arbiter.keySig };
     expect((await call("POST", "/api/arbiter/key", { body })).status).toBe(401);
     expect((await call("POST", "/api/arbiter/key", { token: stranger.token, body })).status).toBe(403);
     expect((await call("POST", "/api/arbiter/key", { token: arbiter.token, body: { key: body.key, keyPq: "0x12" } })).status).toBe(400);
-    expect((await call("POST", "/api/arbiter/key", { token: arbiter.token, body })).json).toEqual({ arbiter: config.arbiter, ...body, keySig: null });
+    expect((await call("POST", "/api/arbiter/key", { token: arbiter.token, body })).json).toEqual({ arbiter: config.arbiter, ...body });
     const cfg = (await call("GET", "/api/config")).json;
-    expect(cfg).toMatchObject({ arbiter: config.arbiter, verifier: config.verifier, arbiterKey: body.key, arbiterKeyPq: body.keyPq, arbiterKeySig: null });
+    expect(cfg).toMatchObject({ arbiter: config.arbiter, verifier: config.verifier, arbiterKey: body.key, arbiterKeyPq: body.keyPq, arbiterKeySig: body.keySig });
   });
 
-  test("key signatures: kept and served when they verify, refused when they do not, optional when absent", async () => {
+  test("key signatures: kept and served when they verify, refused when they do not, required on every published key", async () => {
     const sign = (a: Actor, pq: Hex | null = a.keys.pq.publicKey) =>
       a.account.signTypedData(keyBindingTypedData(a.account.address, a.keys.x25519.pub, pq));
     const r = await fresh();
@@ -807,14 +819,17 @@ describe("review window: dispute, respond, arbiter, claim", () => {
     for (const bad of [await sign(w), await sign(r, null), "0x12"]) {
       expect((await call("POST", "/api/tasks", { token: r.token, body: postBody(r, brief, { requesterKeySig: bad }) })).status).toBe(400);
     }
-    expect((await postTask(r, brief)).task.requesterKeySig).toBeNull(); // unsigned stays allowed
+    const unsigned = await call("POST", "/api/tasks", { token: r.token, body: postBody(r, brief, { requesterKeySig: undefined }) });
+    expect(unsigned.status).toBe(400);
+    expect(unsigned.json.error).toContain("requesterKeySig is required");
     const rSig = await sign(r);
     const posted = await postTask(r, brief, { requesterKeySig: rSig });
     expect(posted.task.requesterKeySig).toBe(rSig);
 
     const path = `/api/tasks/${posted.task.id}/request`;
-    const keys = { workerKey: w.keys.x25519.pub, workerKeyPq: w.keys.pq.publicKey };
+    const keys = { workerKey: w.keys.x25519.pub, workerKeyPq: w.keys.pq.publicKey, workerKeySig: w.keySig };
     expect((await call("POST", path, { token: w.token, body: { ...keys, workerKeySig: await sign(r) } })).status).toBe(400);
+    expect((await call("POST", path, { token: w.token, body: { workerKey: keys.workerKey, workerKeyPq: keys.workerKeyPq } })).status).toBe(400); // missing
     const wSig = await sign(w);
     expect((await call("POST", path, { token: w.token, body: { ...keys, workerKeySig: wSig } })).status).toBe(200);
     const approved = await call("POST", `/api/tasks/${posted.task.id}/approve`, {
@@ -829,12 +844,11 @@ describe("review window: dispute, respond, arbiter, claim", () => {
 
     // The arbiter's keys are served with their signature.
     const keyBody = { key: arbiter.keys.x25519.pub, keyPq: arbiter.keys.pq.publicKey };
+    expect((await call("POST", "/api/arbiter/key", { token: arbiter.token, body: keyBody })).status).toBe(400); // missing
     expect((await call("POST", "/api/arbiter/key", { token: arbiter.token, body: { ...keyBody, keySig: await sign(w) } })).status).toBe(400);
     const aSig = await sign(arbiter);
     expect((await call("POST", "/api/arbiter/key", { token: arbiter.token, body: { ...keyBody, keySig: aSig } })).json.keySig).toBe(aSig.toLowerCase());
     expect((await call("GET", "/api/config")).json.arbiterKeySig).toBe(aSig.toLowerCase());
-    // Back to unsigned: later tests in this file expect the plain registration.
-    await call("POST", "/api/arbiter/key", { token: arbiter.token, body: keyBody });
   });
 
   test("evidence cannot be filed before the arbiter registered keys", async () => {
@@ -1226,7 +1240,7 @@ describe("verifier attestation (auto-release)", () => {
 
 describe("relayed signatures (escrow v2.1): validBefore, receipt binding, revocation, reassignment", () => {
   beforeAll(async () => {
-    const body = { key: arbiter.keys.x25519.pub, keyPq: arbiter.keys.pq.publicKey };
+    const body = { key: arbiter.keys.x25519.pub, keyPq: arbiter.keys.pq.publicKey, keySig: arbiter.keySig };
     expect((await call("POST", "/api/arbiter/key", { token: arbiter.token, body })).status).toBe(200);
   });
 
@@ -1427,7 +1441,7 @@ describe("relayed signatures (escrow v2.1): validBefore, receipt binding, revoca
         );
       expect(await cases(app, arbiter)).toEqual([]);
       expect((await resolve(s, 0, 0n)).status).toBe(403);
-      const key = { key: next.keys.x25519.pub, keyPq: next.keys.pq.publicKey };
+      const key = { key: next.keys.x25519.pub, keyPq: next.keys.pq.publicKey, keySig: next.keySig };
       expect((await call("POST", "/api/arbiter/key", { token: next.token, on: second, body: key })).status).toBe(200);
       // The evidence filed under the old arbiter's keys is not the new arbiter's to open: it is not listed, and both sides may file again.
       expect((await cases(second, next))[0].evidence).toEqual([]);
@@ -2065,7 +2079,7 @@ describe("abuse limits (B-2, B-6, B-9, B-17)", () => {
     const tasks: string[] = [];
     for (let i = 0; i < 3; i++) tasks.push((await postTask(r, makeBrief(["1"]))).task.id);
     const ask = (id: string) =>
-      call("POST", `/api/tasks/${id}/request`, { token: w.token, on: tight, body: { workerKey: w.keys.x25519.pub, workerKeyPq: w.keys.pq.publicKey, pitch: "me" } });
+      call("POST", `/api/tasks/${id}/request`, { token: w.token, on: tight, body: { workerKey: w.keys.x25519.pub, workerKeyPq: w.keys.pq.publicKey, workerKeySig: w.keySig, pitch: "me" } });
     const withdraw = (id: string) => call("POST", `/api/tasks/${id}/withdraw`, { token: w.token, on: tight });
     expect((await ask(tasks[0]!)).status).toBe(200);
     expect((await withdraw(tasks[0]!)).status).toBe(200);
@@ -2093,7 +2107,7 @@ describe("abuse limits (B-2, B-6, B-9, B-17)", () => {
     const ask = await call("POST", `/api/tasks/${open.task.id}/request`, {
       token: worker.token,
       on: full,
-      body: { workerKey: worker.keys.x25519.pub, workerKeyPq: worker.keys.pq.publicKey, pitch: "x" },
+      body: { workerKey: worker.keys.x25519.pub, workerKeyPq: worker.keys.pq.publicKey, workerKeySig: worker.keySig, pitch: "x" },
     });
     expect(ask.status).toBe(503);
     expect((await call("POST", `/api/tasks/${open.task.id}/approve`, { token: requester.token, on: full, body: { worker: worker.account.address, box: "x" } })).status).toBe(503);
@@ -2681,7 +2695,7 @@ describe("team test activity (labelled, filterable, same rules)", () => {
     expect((await get("/api/tasks?view=open&team=exclude&limit=100", api)).json.tasks.map((t: any) => t.id)).not.toContain(posted.task.id);
     await call("POST", `/api/tasks/${posted.task.id}/request`, {
       token: o.token,
-      body: { workerKey: o.keys.x25519.pub, workerKeyPq: o.keys.pq.publicKey, pitch: "outsider" },
+      body: { workerKey: o.keys.x25519.pub, workerKeyPq: o.keys.pq.publicKey, workerKeySig: o.keySig, pitch: "outsider" },
     });
     expect((await get(`/api/tasks/${posted.task.id}`, api)).json.task.teamTest).toBe(true); // applying changes nothing
     const approved = await call("POST", `/api/tasks/${posted.task.id}/approve`, {

@@ -60,8 +60,16 @@ fi
 export OFFSITE_S3_ENDPOINT="$ENDPOINT" OFFSITE_S3_BUCKET="$BUCKET" OFFSITE_S3_REGION="$REGION" OFFSITE_S3_ACCESS_KEY="$AK" OFFSITE_S3_SECRET_KEY="$SK"
 BUN="${BUN:-$(command -v bun || echo /root/.bun/bin/bun)}"
 s3() { "$BUN" "$(dirname "$0")/s3.ts" "$@"; }
+# A transient network or DNS error (EAI_AGAIN happened once) should cost a retry, not an alert: try an upload three times.
+retry() {
+  local n=0
+  until "$@"; do
+    n=$((n + 1)); [ "$n" -lt 3 ] || return 1
+    sleep $((n * ${OFFSITE_RETRY_SECONDS:-15}))
+  done
+}
 put() { # put FILE KEY: upload, then verify the stored size
-  local got; s3 put "$PREFIX$2" "$1" || die "upload of $2 failed"
+  local got; retry s3 put "$PREFIX$2" "$1" || die "upload of $2 failed"
   got="$(s3 size "$PREFIX$2")" || die "could not stat $2 after upload"
   [ "$got" = "$(stat -c %s "$1")" ] || die "verification failed for $2: stored size ${got:-none} != local $(stat -c %s "$1")"
 }

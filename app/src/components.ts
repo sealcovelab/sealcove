@@ -6,7 +6,7 @@ import { CATEGORY_LABEL, fingerprint, hoursText, shortAddr, usdgText } from "./f
 import { actionBtn, emptyState, inlineError, liveCountdown, liveRel, pill, toast } from "./ui.ts";
 import { signIn } from "./wallet.ts";
 import { arbiterKeysRegisteredHere, registerArbiterKeys } from "./flows.ts";
-import { keysRegistered } from "./arbiter-model.ts";
+import { keysReady, keysRegistered } from "./arbiter-model.ts";
 import { cfg, sameAddr, state } from "./state.ts";
 import { teamBadge } from "./team.ts";
 
@@ -138,14 +138,15 @@ function keysConfirmation(): HTMLElement {
 export function arbiterKeysCard(): HTMLElement | null {
   const c = cfg();
   if (!sameAddr(state.session, c.arbiter)) return null;
-  if (keysRegistered(c)) return arbiterKeysRegisteredHere() ? keysConfirmation() : null;
+  if (keysReady(c)) return arbiterKeysRegisteredHere() ? keysConfirmation() : null;
+  const signOnly = keysRegistered(c); // registered before signatures existed: sign them, nothing else changes
   const err = inlineError();
   const card = h("section.panel.nudge.nudge-arbiter", { "aria-labelledby": "nudge-title" });
   const button = actionBtn(
-    "Register sealing keys",
+    signOnly ? "Sign sealing keys" : "Register sealing keys",
     async () => {
       await registerArbiterKeys();
-      toast("Sealing keys registered. Requesters can now open disputes.", "ok");
+      toast(signOnly ? "Sealing keys signed. Requesters can open disputes again." : "Sealing keys registered. Requesters can now open disputes.", "ok");
       if (!card.isConnected) return;
       const done = keysConfirmation();
       card.replaceWith(done);
@@ -158,8 +159,13 @@ export function arbiterKeysCard(): HTMLElement | null {
     h("span.nudge-icon", { "aria-hidden": "true" }, icon("key")),
     h(
       "div.nudge-body",
-      h("h2.nudge-title", { id: "nudge-title" }, "Register your sealing keys so requesters can open disputes"),
-      h("p", "You are the arbiter of this escrow, but your sealing keys are not registered yet. Until they are, a requester cannot put a delivery before you, and every dispute is impossible."),
+      h("h2.nudge-title", { id: "nudge-title" }, signOnly ? "Sign your sealing keys so requesters can open disputes" : "Register your sealing keys so requesters can open disputes"),
+      h(
+        "p",
+        signOnly
+          ? "You are the arbiter of this escrow and your sealing keys are registered, but not signed by this wallet. SeaLCove clients now refuse unsigned keys, so until you sign them a requester cannot put a delivery before you."
+          : "You are the arbiter of this escrow, but your sealing keys are not registered yet. Until they are, a requester cannot put a delivery before you, and every dispute is impossible.",
+      ),
       h(
         "ol.nudge-steps",
         h("li", h("b", "Register."), " Press the button."),

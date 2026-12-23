@@ -33,6 +33,7 @@ import {
   ZERO_ADDRESS,
   checkLockOffer,
   commitmentOf,
+  keyBindingTypedData,
   decodePaymentRequired,
   formatUsdg,
   keyId,
@@ -182,10 +183,14 @@ async function startApi(c: DevChain): Promise<void> {
   throw new Error("API did not answer /api/config within 30s");
 }
 
+// The MCP server remembers counterparty keys in a file; keep those out of the real ~/.sealcove.
+const MCP_PIN_DIR = mkdtempSync(join(tmpdir(), "sealcove-e2e-pins-"));
+
 function mcpEnv(key: Hex, c: DevChain): Record<string, string> {
   return {
     PATH: process.env.PATH ?? "",
     HOME: process.env.HOME ?? "",
+    SEALCOVE_KEY_PIN_FILE: join(MCP_PIN_DIR, `${key.slice(2, 10)}.json`),
     SEALCOVE_PRIVATE_KEY: key,
     SEALCOVE_URL: BASE,
     SEALCOVE_RPC_URL: c.rpcUrl,
@@ -197,7 +202,7 @@ function mcpEnv(key: Hex, c: DevChain): Record<string, string> {
 }
 
 async function startMcp(key: Hex, c: DevChain): Promise<Client> {
-  const client = new Client({ name: "sealcove-e2e", version: "0.3.0" });
+  const client = new Client({ name: "sealcove-e2e", version: "0.4.0" });
   await client.connect(
     new StdioClientTransport({ command: "bun", args: [join(ROOT, "packages/mcp/src/index.ts")], cwd: ROOT, env: mcpEnv(key, c), stderr: "pipe" }),
   );
@@ -789,13 +794,15 @@ async function main(): Promise<void> {
     body: {
       summary: legacyBrief.summary, category: "other", milestones: [{ amountUsdg: "1" }], deadlineHours: 720, reviewWindowHours: 72, autoRelease: false,
       commitment: commitmentOf(legacyBrief), requesterKey: lrKeys.x25519.pub, box: seal(JSON.stringify(legacyBrief), lrKeys.x25519.pub),
+      // A wallet without a PQ key signs `0x` in the post-quantum slot.
+      requesterKeySig: await legacyRequester.account.signTypedData(keyBindingTypedData(legacyRequester.address, lrKeys.x25519.pub, null)),
     },
   });
   eq(posted.status, 200, "a v1-only requester (no PQ key) can still post a task");
   const legacyId = (posted.data as { task: PublicTask }).task.id;
   eq((posted.data as { task: PublicTask }).task.requesterKeyPq, null, "the task records no PQ key for the v1 requester");
   const lwKeys = await legacyWorker.sealingKeys();
-  const lwReq = await raw("POST", `/api/tasks/${legacyId}/request`, { token: (await legacyWorker.signIn()).token, body: { workerKey: lwKeys.x25519.pub, pitch: "v1 worker" } });
+  const lwReq = await raw("POST", `/api/tasks/${legacyId}/request`, { token: (await legacyWorker.signIn()).token, body: { workerKey: lwKeys.x25519.pub, workerKeySig: await legacyWorker.account.signTypedData(keyBindingTypedData(legacyWorker.address, lwKeys.x25519.pub, null)), pitch: "v1 worker" } });
   eq(lwReq.status, 200, "a v1-only worker (no PQ key) can still request");
   await legacyRequester.approve(legacyId, legacyWorker.address);
   const lw = await legacyWorker.getTask(legacyId);
