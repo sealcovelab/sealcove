@@ -1,0 +1,47 @@
+name: uptime
+
+# An outside view of https://sealcove.xyz. The host's own watchdog cannot report that the host itself is down; this can.
+# GitHub runs scheduled workflows on a best-effort basis (a run can start late or be skipped under load), and a failed
+# run emails the repository admins. Optional Telegram message: add the secrets TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID.
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: uptime
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: The site and the API answer, on the right chain
+        run: |
+          set -euo pipefail
+          curl -fsS --retry 3 --retry-delay 10 --max-time 20 https://sealcove.xyz/healthz
+          curl -fsS --retry 3 --retry-delay 10 --max-time 20 -o /dev/null https://www.sealcove.xyz/healthz
+          cfg="$(curl -fsS --retry 3 --retry-delay 10 --max-time 20 https://sealcove.xyz/api/config)"
+          test "$(jq -r .chainId <<<"$cfg")" = "4663"
+          test "$(jq -r '.escrow | test("^0x[0-9a-fA-F]{40}$")' <<<"$cfg")" = "true"
+          curl -fsS --max-time 20 -o /dev/null https://sealcove.xyz/docs/
+      - name: The certificate has at least 14 days left
+        run: |
+          set -euo pipefail
+          echo | openssl s_client -connect sealcove.xyz:443 -servername sealcove.xyz 2>/dev/null \
+            | openssl x509 -noout -checkend $((14 * 86400))
+      - name: Tell Telegram when it failed
+        if: failure()
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          [ -n "${TELEGRAM_BOT_TOKEN:-}" ] && [ -n "${TELEGRAM_CHAT_ID:-}" ] || exit 0
+          curl -fsS --max-time 20 "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+            --data-urlencode "chat_id=${TELEGRAM_CHAT_ID}" \
+            --data-urlencode "text=sealcove.xyz uptime check failed: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" >/dev/null

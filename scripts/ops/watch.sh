@@ -4,7 +4,8 @@
 # ~/.sealcove/alert.env (Telegram and/or a JSON webhook, see lib-alert.sh). A problem set is sent at most once an hour,
 # and a "back to normal" message follows when it clears.
 # env: MIN_RELAYER_ETH (default 0.0010), API_URL (default http://127.0.0.1:8793), RPC_URL, MAX_OFFSITE_MIN (default 200),
-#      MAX_WEBHOOK_LAG_MIN (default 15), MAX_OFFSITE_VERIFY_MIN (default 2160: the daily restore drill must have succeeded)
+#      MAX_WEBHOOK_LAG_MIN (default 15), MAX_OFFSITE_VERIFY_MIN (default 2160: the daily restore drill must have succeeded),
+#      MAX_ESCROW_USDG (default 1000, 0 = off: alarm when the escrow holds more USDG than that), MAX_DISK_PCT (off by default)
 set -uo pipefail
 . "$(dirname "$0")/lib-alert.sh"
 API_URL="${API_URL:-http://127.0.0.1:8793}"
@@ -32,6 +33,15 @@ if [ -n "$cfg" ]; then
     [ "$(ecall 'revoked(address)(bool)' "$earb")" != "true" ] || problems+=("escrow arbiter $earb is revoked: new disputes cannot be ruled")
     if [ -n "$ever" ] && [ "$ever" != "0x0000000000000000000000000000000000000000" ] && [ "$(ecall 'revoked(address)(bool)' "$ever")" = "true" ]; then
       problems+=("escrow verifier $ever is revoked: auto-release attestations fail")
+    fi
+  fi
+  # Aggregate exposure: the 50 USDG cap is per agreement, so the total held is only bounded by usage. A balance far above
+  # what the pilot should hold is worth a look (an unexpected flow of funds, or the pilot outgrowing its limits).
+  max_escrow="${MAX_ESCROW_USDG:-1000}"; usdg="$(jq -r '.usdg.address // empty' <<<"$cfg")"
+  if [ "$max_escrow" != "0" ] && [ -n "$usdg" ]; then
+    held="$(cast call "$usdg" 'balanceOf(address)(uint256)' "$escrow" --rpc-url "$RPC_URL" 2>/dev/null | cut -d' ' -f1)"
+    if [[ "$held" =~ ^[0-9]+$ ]] && awk -v h="$held" -v m="$max_escrow" 'BEGIN{exit !(h + 0 > m * 1000000)}'; then
+      problems+=("the escrow holds $(awk -v h="$held" 'BEGIN{printf "%.2f", h / 1000000}') USDG, above the ${max_escrow} USDG alarm level (MAX_ESCROW_USDG)")
     fi
   fi
 fi

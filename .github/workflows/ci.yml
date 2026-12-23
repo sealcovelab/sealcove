@@ -22,7 +22,7 @@ jobs:
           bun-version: 1.5.0
       - run: bun install --frozen-lockfile
       - run: bun run typecheck
-      - run: bun test packages api app/test scripts/dev/site.test.ts scripts/dev/verify-deployment.test.ts
+      - run: bun test packages api app/test scripts/dev/site.test.ts scripts/dev/openapi.test.ts scripts/dev/verify-deployment.test.ts
       - name: No secrets in the tree
         run: scripts/ops/scan-secrets.sh .
 

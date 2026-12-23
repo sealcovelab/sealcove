@@ -200,7 +200,7 @@ describe("watch.sh alerting", () => {
   let webhookLag: number | null = null;
   const api = Bun.serve({
     port: 0,
-    fetch: () => Response.json({ relayer: "0x1111111111111111111111111111111111111111", escrow: "0x2222222222222222222222222222222222222222", chainId: 4663, ...(keysRegistered ? { arbiterKeyPq: "0xabc", ...(keysSigned ? { arbiterKeySig: "0xdef" } : {}) } : {}), webhooks: { oldestDueSeconds: webhookLag } }),
+    fetch: () => Response.json({ relayer: "0x1111111111111111111111111111111111111111", escrow: "0x2222222222222222222222222222222222222222", chainId: 4663, usdg: { address: "0x00000000000000000000000000000000000000cc" }, ...(keysRegistered ? { arbiterKeyPq: "0xabc", ...(keysSigned ? { arbiterKeySig: "0xdef" } : {}) } : {}), webhooks: { oldestDueSeconds: webhookLag } }),
   });
   afterAll(() => api.stop(true));
   const stubs = (h: string) => {
@@ -211,7 +211,8 @@ D="$(dirname "$0")"
 case "$1" in
   balance) echo 1.0;;
   code) echo 0x6080;;
-  call) [ -f "$D/v21" ] || exit 1
+  call) [ "$3" != "balanceOf(address)(uint256)" ] || { echo "\${STUB_ESCROW_BALANCE:-0}"; exit 0; }
+    [ -f "$D/v21" ] || exit 1
     case "$3" in
       "pendingOwner()(address)") echo 0x0000000000000000000000000000000000000000;;
       "owner()(address)") cat "$D/v21";;
@@ -257,6 +258,19 @@ esac
     expect(sent.at(-1)!.get("text")).toContain("off-box backup");
     writeFileSync(join(h, ".sealcove", ".offsite-ok"), "");
     expect((await watch(h)).code).toBe(0);
+  });
+
+  test("an escrow holding more USDG than MAX_ESCROW_USDG (default 1000) is a problem; less, or the alarm switched off, is not", async () => {
+    const h = home(); stubs(h);
+    writeFileSync(join(h, ".sealcove", "db-backups", "sealcove-20261215T010000Z.db.gz"), "x");
+    keysRegistered = true; keysSigned = true; sent.length = 0;
+    const atLimit = await watch(h, { STUB_ESCROW_BALANCE: "1000000000" }); // exactly 1000 USDG
+    expect({ code: atLimit.code, err: atLimit.err }).toEqual({ code: 0, err: "" });
+    const over = await watch(h, { STUB_ESCROW_BALANCE: "1000000001" });
+    expect(over.code).toBe(1);
+    expect(over.err).toContain("the escrow holds 1000.00 USDG, above the 1000 USDG alarm level");
+    expect((await watch(h, { STUB_ESCROW_BALANCE: "1000000001", MAX_ESCROW_USDG: "5000" })).code).toBe(0);
+    expect((await watch(h, { STUB_ESCROW_BALANCE: "99999999999999", MAX_ESCROW_USDG: "0" })).code).toBe(0);
   });
 
   test("a full disk is only a problem once MAX_DISK_PCT is set (a shared host's disk is not alarmed by default)", async () => {
