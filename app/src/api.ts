@@ -175,6 +175,64 @@ export interface Proof {
   live: boolean;
 }
 
+/** GET /api/webhook for a wallet with a registered endpoint. */
+export interface WebhookInfo {
+  url: string;
+  active: boolean;
+  createdAt: number;
+  failures: number;
+  lastOkAt: number | null;
+  lastError: string | null;
+  deactivatedAt: number | null;
+  /** While a rotated-out secret still signs next to the new one, when that stops. */
+  previousSecretValidUntil: number | null;
+  events: string[];
+  availableEvents: string[];
+}
+
+/** GET /api/webhook: for a wallet without an endpoint the server answers `{ url: null }` and nothing else. */
+export type WebhookState = { url: null } | WebhookInfo;
+
+/** POST /api/webhook: the only time the signing secret is ever sent. */
+export interface WebhookRegistered {
+  url: string;
+  secret: string;
+  secretShownOnce: true;
+  previousSecretValidUntil: number | null;
+  signature: string;
+  events: string[];
+  availableEvents: string[];
+}
+
+export interface WebhookTestResult {
+  ok: boolean;
+  status: number | null;
+  error: string | null;
+}
+
+export type WebhookDeliveryStatus = "pending" | "delivered" | "failed";
+
+export interface WebhookDelivery {
+  id: string;
+  type: string;
+  taskId: string | null;
+  milestone: number | null;
+  createdAt: number;
+  status: WebhookDeliveryStatus;
+  attempts: number;
+  lastAttemptAt: number | null;
+  lastStatus: number | null;
+  lastError: string | null;
+  deliveredAt: number | null;
+  nextAttemptAt: number | null;
+}
+
+export interface WebhookDeliveriesPage {
+  deliveries: WebhookDelivery[];
+  /** Pass as `before` for the next (older) page; null on the last one. */
+  nextBefore: number | null;
+}
+
 export interface Metrics {
   generatedAt: number;
   tasks: Record<"posted" | "open" | "locking" | "working" | "paid" | "refunded" | "closed" | "cancelled", number>;
@@ -252,4 +310,11 @@ export const api = {
     json<unknown>("POST", `/api/tasks/${enc(id)}/milestones/${i}/release`, { signature, validBefore }),
   refund: (id: string, i: number) => json<unknown>("POST", `/api/tasks/${enc(id)}/milestones/${i}/refund`, {}),
   sync: (id: string) => json<{ task: PublicTask }>("POST", `/api/tasks/${enc(id)}/sync`, {}),
+  webhook: () => json<WebhookState>("GET", "/api/webhook"),
+  setWebhook: (url: string, events: string[]) => json<WebhookRegistered>("POST", "/api/webhook", { url, events }),
+  testWebhook: () => json<WebhookTestResult>("POST", "/api/webhook/test", {}),
+  webhookDeliveries: (status: WebhookDeliveryStatus | "", before: number | null, limit = 25) =>
+    json<WebhookDeliveriesPage>("GET", `/api/webhook/deliveries?limit=${limit}${status ? `&status=${status}` : ""}${before ? `&before=${before}` : ""}`),
+  redeliver: (id: string) => json<{ ok: true; id: string; queued: true }>("POST", "/api/webhook/redeliver", { id }),
+  deleteWebhook: () => json<{ ok: true; removed: boolean }>("POST", "/api/webhook/delete", {}),
 };

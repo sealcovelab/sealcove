@@ -130,3 +130,34 @@
 
 #demo .demo-frame{margin-top:30px;border:1px solid var(--line-2);border-radius:14px;overflow:hidden;background:#000;aspect-ratio:16/9;box-shadow:0 24px 60px #0008}
 #demo video{display:block;width:100%;height:100%;object-fit:cover;background:#000}
+
+/* ── blue accent: UI only; seal logo, mascot and artwork stay neutral grey ─ */
+a.primary,button.primary,.primary,.dialog-end,.seal-head .nav .go-app,.btn-primary{background:var(--btn-grad);color:#04131c;border-color:transparent}
+.seal-head .nav .go-app:hover,a.primary:hover,.btn-primary:hover{background:linear-gradient(135deg,#86dcf8,#37b6ea);color:#04131c}
+.start .primary{background:#0f6f9c;color:#fff}
+.start a:hover,.start button:hover{color:#0f6f9c}
+.mascot button{background:#37b6ea;color:#04131c}
+.mascot button:hover{background:#86dcf8}
+.tag,.eyebrow,.ca-tag b,.addr-name{color:var(--aqua-2)}
+.nav-links [aria-current],.nav-links a:hover,.tide-nav a:hover{color:var(--aqua-2)}
+.seal-head .nav .ca-tag:hover,.seal-head .nav .nav-social a:hover{background:#12303f;color:#fff;border-color:#37b6ea66}
+.site-footer .social a:hover{background:#12303f;color:#fff}
+.examples article:hover,.paths a:hover{border-color:#37b6ea}
+.bar{background:var(--aqua)}
+.nav-link.active,.topbar .nav-link.active{color:var(--aqua-2);background:#37b6ea1f}
+.chip[aria-pressed="true"],.chip[aria-checked="true"]{background:#37b6ea26;border-color:#37b6ea99;color:#fff}
+.icon{--icon-accent:var(--aqua)}
+.starter>.icon,.dev-link .icon,.nav-post .icon,.guide-box a .icon,.board-head .eyebrow .icon{color:var(--aqua)}
+.badge-role{border-color:#37b6ea66;background:#37b6ea1f;color:#d9f3fd}
+.menu-item:hover .icon{color:var(--aqua-2)}
+.search input:focus,.search-input:focus,input:focus,textarea:focus,select:focus{border-color:#37b6ea!important;box-shadow:0 0 0 3px #37b6ea33}
+img[src*="-px.svg"]{filter:sepia(1) saturate(3.2) hue-rotate(160deg) brightness(1.15)}
+.home .part .tag,.home .part .eyebrow,.home main .tag{color:var(--aqua-2)}
+body main button[aria-pressed="true"],body main button[aria-selected="true"]{background:#37b6ea26;border-color:#37b6ea99;color:#fff}
+body main .stage,body main .cursor{color:var(--aqua-2)}
+body .market-reload,body main .refresh{background:var(--btn-grad);color:#04131c;border-color:transparent}
+body .market-reload:hover{background:linear-gradient(135deg,#86dcf8,#37b6ea);color:#04131c}
+body .docs-side a[aria-current="page"]{background:#37b6ea1f;color:#d9f3fd;border-left-color:var(--aqua)}
+body:not(.home) h1 em{color:var(--aqua-2)}
+body .doc-actions button:hover,body .copy:hover{border-color:#37b6ea77;color:#fff}
+body.docs-body .docs-side a[aria-current=page],body.docs-body .docs-side a:hover,body.docs-body .docs-toc a.active,body.docs-body .matches a:hover{background:#37b6ea1f;color:#d9f3fd}

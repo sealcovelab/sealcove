@@ -15,7 +15,7 @@ import {
   type GiveFeedbackArgs,
   type Hex,
 } from "@sealcove/core";
-import { ChainCheckError, ChainError, type Agreement, type EscrowChain, type EscrowLog, type FeedbackLog, type LockParams } from "../src/chain.ts";
+import { ChainCheckError, ChainError, type Agreement, type EscrowChain, type EscrowLog, type EscrowLogRef, type FeedbackLog, type LockParams } from "../src/chain.ts";
 import type { ServerConfig } from "../src/config.ts";
 
 const CAP = 50_000_000n;
@@ -63,6 +63,18 @@ export class FakeChain implements EscrowChain {
   failTokenReads = 0;
   /** Number of token reads, `decimals` and `balanceOf` (cache tests). */
   tokenReads = 0;
+  /** Number of the latest block. Every transaction that emits an escrow event mines one block; `mineBlocks` mines empty ones. */
+  head = 1_000n;
+  /** Make the next N `blockNumber` calls fail like an unreachable RPC. */
+  failBlockNumber = 0;
+  /** Make the next N `escrowLogs` calls fail like an unreachable RPC. */
+  failEscrowLogs = 0;
+  /** The RPC's `eth_getLogs` block-range cap: wider requests fail. `null` = unlimited. */
+  maxLogSpan: bigint | null = null;
+  /** Every `escrowLogs(from, to)` request, in order (range tests). */
+  readonly escrowLogRequests: [bigint, bigint][] = [];
+  /** Escrow events that name an agreement, in chain order. */
+  private readonly feed: EscrowLogRef[] = [];
   /** Awaited at the start of `events()` / `lock()`: tests hold a call in flight here to interleave other requests. */
   gates: { events?: () => Promise<void>; lock?: () => Promise<void> } = {};
   private readonly verifierAccount: PrivateKeyAccount | null;
@@ -117,6 +129,43 @@ export class FakeChain implements EscrowChain {
     return this.clock();
   }
 
+  async blockNumber(): Promise<bigint> {
+    if (this.failBlockNumber > 0) {
+      this.failBlockNumber--;
+      throw new ChainError("reading the latest block number failed: network down");
+    }
+    return this.head;
+  }
+
+  async escrowLogs(from: bigint, to: bigint): Promise<EscrowLogRef[]> {
+    this.escrowLogRequests.push([from, to]);
+    if (this.failEscrowLogs > 0) {
+      this.failEscrowLogs--;
+      throw new ChainError("reading the escrow logs failed: network down");
+    }
+    if (this.maxLogSpan !== null && to - from + 1n > this.maxLogSpan) throw new ChainError("reading the escrow logs failed: block range too large");
+    return this.feed.filter((l) => l.blockNumber >= from && l.blockNumber <= to);
+  }
+
+  /** Mines `n` blocks without escrow events. */
+  mineBlocks(n: bigint): void {
+    this.head += n;
+  }
+
+  /** Replaces the latest block with a sibling that holds the same events: same number, new hash (a one-block reorg). */
+  reorgHead(): void {
+    const hash = randomHex(32);
+    this.feed.forEach((l, i) => {
+      if (l.blockNumber === this.head) this.feed[i] = { ...l, blockHash: hash };
+    });
+  }
+
+  /** One block holding one event of agreement `id`. */
+  private emit(id: Hex): void {
+    this.head++;
+    this.feed.push({ agreementId: id.toLowerCase() as Hex, blockNumber: this.head, blockHash: `0x${this.head.toString(16).padStart(64, "0")}` });
+  }
+
   async events(id: Hex): Promise<EscrowLog[] | null> {
     await this.gates.events?.();
     if (this.eventsFail) return null;
@@ -146,6 +195,8 @@ export class FakeChain implements EscrowChain {
     const tx = randomHex(32);
     const a = this.agreements.get(id.toLowerCase());
     if (a) for (const l of logs) a.logs.push({ ...l, tx });
+    // One transaction, one block: its events share the block.
+    this.emit(id);
     this.sent.push(`${fn}:${id}`);
     return tx;
   }
@@ -409,6 +460,7 @@ export class FakeChain implements EscrowChain {
     const next = this.arbiter;
     if (this.isRevoked(next) || isAddressEqual(next, a.payer) || isAddressEqual(next, a.payee)) this.revert("reassignArbiter", "BadArbiter");
     a.arbiter = getAddress(next);
+    this.emit(id);
   }
 
   // ---- verifier, ERC-8004
@@ -490,3 +542,6 @@ export class FakeChain implements EscrowChain {
     return out;
   }
 }
+
+/** The key the tests seal webhook secrets with. */
+export const TEST_WEBHOOK_KEY = Buffer.alloc(32, 7);

@@ -99,7 +99,7 @@ By hand: `cast call 0x7018bD7065b7aca10eeCbef1d09e119EdD3DC36b "cap()(uint256)" 
 
 ```
 contracts/       Foundry: SealCoveEscrow.sol (v2.1), MockUSDG.sol (dev only), tests (unit, fuzz, invariants), deploy script, abi/
-contracts/v2-live/  source of the escrow that is live today (v2), standalone project
+contracts/v2-live/  source of the retired escrow v2, standalone project
 packages/core/   @sealcove/core: sealing, brief commitment, escrow ABI + EIP-712 builders, x402 checks, ERC-8004 helpers, shared types
 packages/sdk/    @sealcove/sdk: SealCoveClient for agents and scripts
 packages/mcp/    @sealcove/mcp: stdio MCP server

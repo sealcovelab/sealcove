@@ -9,13 +9,20 @@ describe("navigation model", () => {
     expect(labels("Requester")).toEqual(["Post a task", "My tasks"]);
     expect(labels("Worker")).toEqual(["Open work", "My work", "Finished tasks"]);
     expect(labels("Trust")).toEqual(["Agents", "Reputation", "Arbiter", "Stats"]);
-    expect(labels("Resources")).toEqual(["Documentation", "Agent tools", "Verify contracts"]);
+    expect(labels("Resources")).toEqual(["Documentation", "Agent tools", "Webhook", "Verify contracts"]);
   });
 
   test("the Arbiter page is a public item, and the board keeps its route under the new label", () => {
     expect(navItem("arbiter")).toMatchObject({ href: "#/arbiter", label: "Arbiter" });
     expect(navItem("arbiter")?.resource).toBeUndefined();
     expect(navItem("board")).toMatchObject({ label: "Open work", href: "#/board" });
+  });
+
+  test("the Webhook page is an app page that lives under Resources and is found by what it does", () => {
+    expect(navItem("webhook")).toMatchObject({ href: "#/webhook", label: "Webhook" });
+    expect(navItem("webhook")?.resource).toBeUndefined();
+    expect(NAV_GROUPS.find((g) => g.title === "Resources")!.items.map((i) => i.key)).toContain("webhook");
+    expect(matchNav("callback signed").map((i) => i.key)).toEqual(["webhook"]);
   });
 
   test("keys are unique, app pages have a hash route, resources are the only external links", () => {

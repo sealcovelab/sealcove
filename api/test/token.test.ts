@@ -19,7 +19,7 @@ import type { ServerConfig, TokenConfig } from "../src/config.ts";
 import { openDb } from "../src/db.ts";
 import { DEFAULT_LIMITS, type Limits } from "../src/limits.ts";
 import { BALLOT, weekOf } from "../src/vote.ts";
-import { FakeChain } from "./fake-chain.ts";
+import { FakeChain, TEST_WEBHOOK_KEY } from "./fake-chain.ts";
 
 setDefaultTimeout(120_000);
 
@@ -70,7 +70,7 @@ const chain = new FakeChain(config, () => now, RELAYER);
 chain.addToken(TOKEN, 18);
 
 const appWith = (over: Partial<ServerConfig> = {}, limits: Partial<Limits> = {}): App =>
-  createApp({ db, chain, config: { ...config, ...over, limits: { ...config.limits, ...limits } }, now: () => now });
+  createApp({ webhookKey: TEST_WEBHOOK_KEY, db, chain, config: { ...config, ...over, limits: { ...config.limits, ...limits } }, now: () => now });
 const on = appWith();
 const off = appWith({ token: null });
 

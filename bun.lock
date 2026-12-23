@@ -36,7 +36,7 @@
     },
     "packages/core": {
       "name": "@sealcove/core",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "dependencies": {
         "@noble/ciphers": "^2.5.0",
         "@noble/curves": "^2.5.0",
@@ -47,7 +47,7 @@
     },
     "packages/mcp": {
       "name": "@sealcove/mcp",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "bin": {
         "sealcove-mcp": "src/index.ts",
       },
@@ -61,7 +61,7 @@
     },
     "packages/sdk": {
       "name": "@sealcove/sdk",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "dependencies": {
         "@sealcove/core": "workspace:*",
         "viem": "^2.58.13",

@@ -1,6 +1,6 @@
-# Escrow v2 (live) source
+# Escrow v2 (retired) source
 
-The source of the escrow that is **deployed on Robinhood Chain today**: `0x7018bD7065b7aca10eeCbef1d09e119EdD3DC36b`, created in block 137736816. It is a standalone Foundry project (the maintainers' tag `escrow-v2-live`), kept apart from `../src`, which is escrow **v2.1** (not deployed yet, unaudited). Both are unaudited.
+The source of the escrow `0x7018bD7065b7aca10eeCbef1d09e119EdD3DC36b`, created in block 137736816, which v2.1 replaced on 2026-12-15 (it is retired and empty; its bytecode stays on chain). It is a standalone Foundry project (the maintainers' tag `escrow-v2-live`), kept apart from `../src`, which is escrow **v2.1** (live, unaudited). Both are unaudited.
 
 Why it is here: so anyone can check that the bytecode on chain is this source.
 

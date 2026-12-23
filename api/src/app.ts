@@ -19,13 +19,14 @@ import { createFinished } from "./finished.ts";
 import { teamParam } from "./team.ts";
 import { createMetrics, prometheus } from "./metrics.ts";
 import type { Deps } from "./model.ts";
+import { deleteWebhook, getWebhook, listDeliveries, makeSender, notifySweep, redeliver, sealLegacySecrets, setWebhook, testWebhook, type Resolver, type Sender } from "./notify.ts";
 import { createProof } from "./proof.ts";
 import { appConfig, createAgentReads, createStats, registrationFile } from "./public.ts";
 import { createReputationReads } from "./reputation-read.ts";
 import { createHolders } from "./token.ts";
 import { createVoting } from "./vote.ts";
 import { notFoundPage, securityHeaders, serveStatic } from "./static.ts";
-import { sweep, syncTaskRoute } from "./sync.ts";
+import { sweep, syncTask, syncTaskRoute } from "./sync.ts";
 import {
   approveWorker,
   cancelTask,
@@ -52,13 +53,30 @@ export interface AppOptions {
   sweepIntervalSeconds?: number;
   /** False while the server still waits for the chain RPC at boot: API routes answer 503, static files are served. */
   isReady?: () => boolean;
+  /** Seals the webhook signing secrets at rest (32 bytes; see secretbox.ts). */
+  webhookKey: Uint8Array;
+  /** Delivers webhook events (tests inject a fake); the default POSTs over HTTPS to public hosts only. */
+  webhookSender?: Sender;
+  /** Resolves a webhook host when it is registered (tests inject a fake). */
+  webhookResolver?: Resolver;
 }
 
 export interface App {
   /** `ip` is the client address (from `server.requestIP`), used for rate limiting. */
   fetch(req: Request, ip?: string): Promise<Response>;
-  /** One background pass: sync tasks with money in escrow, then retry reputation feedback that failed earlier. */
+  /** One background pass: sync tasks with money in escrow, then retry reputation feedback that failed earlier, then `notify()`. */
   sweep(): Promise<void>;
+  /**
+   * One webhook pass: queue events from the rows and deliver what is due. Cheap enough to run every few seconds, so
+   * webhooks do not wait for the chain sweep; a pass already running is joined, never doubled.
+   */
+  notify(): Promise<void>;
+  /**
+   * Syncs one task with the chain exactly like a sweeper visit (no minimum interval, a milestone another action is
+   * working on is left to that action); rejects when the chain cannot be read. The escrow log watcher calls it for
+   * the tasks whose agreements just emitted an event; shutdown waits for it like for a request.
+   */
+  syncTask(id: string): Promise<void>;
   /** Resolves once all best-effort background work (reputation feedback) started so far has finished. */
   idle(): Promise<void>;
   /**
@@ -102,7 +120,9 @@ export function createApp(o: AppOptions): App {
   };
   const now = o.now ?? (() => Math.floor(Date.now() / 1000));
   const limits = o.config.limits;
-  const d: Deps = { db: o.db, chain: o.chain, config: o.config, now, limits, holders: createHolders(o.chain, o.config, now), assertRoom: () => assertRoom(), spawn };
+  const d: Deps = { db: o.db, chain: o.chain, config: o.config, now, limits, holders: createHolders(o.chain, o.config, now), assertRoom: () => assertRoom(), spawn, webhookKey: o.webhookKey };
+  const sealed = sealLegacySecrets(d.db, d.webhookKey); // a database from before secrets were sealed
+  if (sealed > 0) console.log(`[api] sealed the signing secret of ${sealed} webhook(s)`);
   const auth: AuthDeps = { db: d.db, chain: d.chain, chainId: d.config.chainId, hosts: siweHosts(d.config), now: d.now };
   const stats = createStats(d);
   const metrics = createMetrics(d);
@@ -144,6 +164,9 @@ export function createApp(o: AppOptions): App {
     if (roomFull) throw new HttpError(503, "this server's storage is full: new tasks and requests are paused; settlement still works", { "retry-after": "3600" });
   }
 
+  const webhookSend: Sender = o.webhookSender ?? makeSender(o.webhookResolver);
+  let notifying: Promise<void> | null = null;
+  const notify = (): Promise<void> => (notifying ??= notifySweep(d, webhookSend).finally(() => (notifying = null)));
   const routes: { method: string; re: RegExp; h: Handler; opts: RouteOptions }[] = [];
   const on = (method: string, pattern: string, h: Handler, opts: RouteOptions = {}) => {
     const re = new RegExp(`^${pattern.replace(/:[a-z]+/g, "([^/]+)")}$`);
@@ -267,6 +290,13 @@ export function createApp(o: AppOptions): App {
     on("GET", "/api/vote", async (c) => json(await voting.status(c.me)));
     on("POST", "/api/vote", async (c) => json(await voting.cast(c.me, await body(c))), signedIn);
   }
+  // Webhook notifications: one signed HTTPS endpoint per wallet (see notify.ts).
+  on("GET", "/api/webhook", (c) => json(getWebhook(d, c.me!)), signedIn);
+  on("POST", "/api/webhook", async (c) => json(await setWebhook(d, c.me!, await body(c), o.webhookResolver)), signedIn);
+  on("POST", "/api/webhook/test", async (c) => json(await testWebhook(d, c.me!, webhookSend)), signedIn);
+  on("GET", "/api/webhook/deliveries", (c) => json(listDeliveries(d, c.me!, c.url)), signedIn);
+  on("POST", "/api/webhook/redeliver", async (c) => json(redeliver(d, c.me!, await body(c))), signedIn);
+  on("POST", "/api/webhook/delete", (c) => json(deleteWebhook(d, c.me!)), signedIn);
   on("POST", "/api/arbiter/key", async (c) => json(registerArbiterKey(d, c.me, await body(c))), signedIn);
   on("GET", "/api/arbiter/cases", (c) => json(arbiterCases(d, c.me)), signedIn);
 
@@ -388,7 +418,17 @@ export function createApp(o: AppOptions): App {
     },
     async sweep() {
       await sweep(d);
+      await notify();
       sweeperLastRun = d.now();
+    },
+    notify,
+    async syncTask(id) {
+      inflight++;
+      try {
+        await syncTask(d, id);
+      } finally {
+        inflight--;
+      }
     },
     async idle() {
       while (pending.size > 0) await Promise.allSettled([...pending]);

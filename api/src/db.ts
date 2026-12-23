@@ -291,7 +291,51 @@ const MIGRATIONS: string[] = [
   CREATE TRIGGER vote_results_frozen_delete BEFORE DELETE ON vote_results
   BEGIN SELECT RAISE(ABORT, 'a closed vote is never changed'); END;
   `,
+  // 5: webhook notifications (notify.ts). One endpoint per wallet; the outbox is idempotent through its unique key and holds
+  // ids only, never briefs or deliveries.
+  `
+  CREATE TABLE webhooks (
+    address     TEXT PRIMARY KEY,
+    url         TEXT NOT NULL,
+    secret      TEXT NOT NULL,
+    active      INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
+    created_at  INTEGER NOT NULL,
+    failures    INTEGER NOT NULL DEFAULT 0,
+    last_ok_at  INTEGER,
+    last_error  TEXT
+  );
+
+  CREATE TABLE notify_events (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    address      TEXT NOT NULL,
+    type         TEXT NOT NULL,
+    task_id      TEXT NOT NULL,
+    idx          INTEGER NOT NULL,
+    ref          TEXT NOT NULL,
+    occurred_at  INTEGER NOT NULL,
+    next_at      INTEGER NOT NULL,
+    attempts     INTEGER NOT NULL DEFAULT 0,
+    delivered_at INTEGER,
+    failed_at    INTEGER,
+    last_error   TEXT,
+    UNIQUE (address, type, task_id, idx, ref)
+  );
+  CREATE INDEX notify_due ON notify_events(next_at) WHERE delivered_at IS NULL AND failed_at IS NULL;
+  `,
+  // 6: webhook upgrade. A rotated secret stays valid next to the new one for a day (prev_secret*), an endpoint can subscribe
+  // to a subset of events (events: JSON list, NULL = all), a switched-off endpoint records when (deactivated_at), and the
+  // outbox keeps what the last attempt got back so the owner can read it (last_status, last_attempt_at, notify_address).
+  `
+  ALTER TABLE webhooks ADD COLUMN prev_secret TEXT;
+  ALTER TABLE webhooks ADD COLUMN prev_secret_until INTEGER;
+  ALTER TABLE webhooks ADD COLUMN events TEXT;
+  ALTER TABLE webhooks ADD COLUMN deactivated_at INTEGER;
+  ALTER TABLE notify_events ADD COLUMN last_status INTEGER;
+  ALTER TABLE notify_events ADD COLUMN last_attempt_at INTEGER;
+  CREATE INDEX notify_address ON notify_events(address, id);
+  `,
 ];
+
 
 export type DB = Database;
 

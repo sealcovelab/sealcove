@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily SeaLCove off-box backup restore drill
+
+[Timer]
+OnCalendar=*-*-* 04:17:00 UTC
+Persistent=true
+RandomizedDelaySec=120
+
+[Install]
+WantedBy=timers.target

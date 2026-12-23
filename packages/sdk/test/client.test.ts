@@ -36,7 +36,7 @@ import {
   type TaskBox,
   type TaskRequest,
 } from "@sealcove/core";
-import { SealCoveClient, type DisputeEvidence } from "../src/index.ts";
+import { SealCoveClient, SealCoveError, type DisputeEvidence, type WebhookInfo } from "../src/index.ts";
 
 // X-Wing key derivation and decapsulation are pure JS and take seconds on a loaded machine.
 setDefaultTimeout(120_000);
@@ -798,5 +798,99 @@ describe("holder vote", () => {
     const off = voteServer(null);
     expect(await off.client.isHolder()).toBe(false);
     expect(off.seen.some((s) => s.path === "/api/vote")).toBe(false);
+  });
+});
+
+describe("webhooks", () => {
+  const info: WebhookInfo = {
+    url: "https://hooks.example/sealcove",
+    active: true,
+    createdAt: 1_800_000_000,
+    failures: 0,
+    lastOkAt: null,
+    lastError: null,
+    deactivatedAt: null,
+    previousSecretValidUntil: null,
+    events: ["milestone.released"],
+    availableEvents: ["milestone.released", "task.approved"],
+  };
+
+  function webhookServer(registered: boolean) {
+    const seen: { method: string; path: string; search: string; auth: string | null; body: unknown }[] = [];
+    const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input));
+      const method = init?.method ?? "GET";
+      const auth = new Headers(init?.headers).get("authorization");
+      seen.push({ method, path: url.pathname, search: url.search, auth, body: init?.body ? JSON.parse(String(init.body)) : null });
+      const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+      if (url.pathname === "/api/config") return json({});
+      if (url.pathname === "/api/auth/nonce") return json({ nonce: "a1b2c3d4e5f6g7h8" });
+      if (url.pathname === "/api/auth/verify") return json({ address: privateKeyToAccount(REQUESTER_KEY).address, token: "t0k" });
+      if (auth !== "Bearer t0k") return json({ error: "not signed in" }, 401);
+      if (url.pathname === "/api/webhook" && method === "GET") return json(registered ? info : { url: null });
+      if (url.pathname === "/api/webhook") {
+        const sent = JSON.parse(String(init!.body));
+        return json({ url: sent.url, secret: "whsec_abc", secretShownOnce: true, previousSecretValidUntil: null, signature: "x", events: sent.events ?? info.availableEvents, availableEvents: info.availableEvents });
+      }
+      if (url.pathname === "/api/webhook/test") return registered ? json({ ok: false, status: 500, error: "endpoint answered 500" }) : json({ error: "no webhook is registered for this wallet" }, 404);
+      if (url.pathname === "/api/webhook/deliveries") return json({ deliveries: [], nextBefore: null });
+      if (url.pathname === "/api/webhook/redeliver") return json({ ok: true, id: JSON.parse(String(init!.body)).id, queued: true });
+      if (url.pathname === "/api/webhook/delete") return json({ ok: true, removed: registered });
+      return json({ error: "no such API route" }, 404);
+    }) as typeof fetch;
+    const client = new SealCoveClient({ baseUrl: BASE, fetch: fetchImpl, account: privateKeyToAccount(REQUESTER_KEY), expect: pins });
+    return { client, seen };
+  }
+
+  test("getWebhook returns the endpoint, or null when none is registered", async () => {
+    expect(await webhookServer(true).client.getWebhook()).toEqual(info);
+    expect(await webhookServer(false).client.getWebhook()).toBeNull();
+  });
+
+  test("setWebhook sends url and events and returns the one-time secret; omitted events are not sent", async () => {
+    const { client, seen } = webhookServer(false);
+    const all = await client.setWebhook({ url: info.url });
+    expect(all.secret).toBe("whsec_abc");
+    expect(all.events).toEqual(info.availableEvents);
+    const some = await client.setWebhook({ url: info.url, events: ["task.approved"] });
+    expect(some.events).toEqual(["task.approved"]);
+    const posts = seen.filter((s) => s.method === "POST" && s.path === "/api/webhook");
+    expect(posts.map((p) => p.body)).toEqual([{ url: info.url }, { url: info.url, events: ["task.approved"] }]);
+    expect(posts.every((p) => p.auth === "Bearer t0k")).toBe(true);
+    expect(() => client.setWebhook({ url: "" })).toThrow(/url/);
+  });
+
+  test("testWebhook reports a failing endpoint without throwing, and surfaces a missing webhook as SealCoveError", async () => {
+    expect(await webhookServer(true).client.testWebhook()).toEqual({ ok: false, status: 500, error: "endpoint answered 500" });
+    const err = await webhookServer(false).client.testWebhook().catch((e: unknown) => e);
+    if (!(err instanceof SealCoveError)) throw err;
+    expect(err.status).toBe(404);
+    expect(err.serverMessage).toMatch(/no webhook/);
+  });
+
+  test("webhookDeliveries builds the query from the filters given", async () => {
+    const { client, seen } = webhookServer(true);
+    await client.webhookDeliveries();
+    await client.webhookDeliveries({ limit: 20, status: "failed", before: 99 });
+    const calls = seen.filter((s) => s.path === "/api/webhook/deliveries");
+    expect(calls.map((c) => c.search)).toEqual(["", "?limit=20&status=failed&before=99"]);
+    expect(calls.every((c) => c.method === "GET" && c.auth === "Bearer t0k")).toBe(true);
+  });
+
+  test("redeliverWebhook posts the id; a malformed id never reaches the network", async () => {
+    const { client, seen } = webhookServer(true);
+    expect(await client.redeliverWebhook("evt_12")).toEqual({ ok: true, id: "evt_12", queued: true });
+    expect(seen.find((s) => s.path === "/api/webhook/redeliver")!.body).toEqual({ id: "evt_12" });
+    const before = seen.length;
+    for (const bad of ["", "12", "evt_", "evt_1x", "../evt_1"]) expect(() => client.redeliverWebhook(bad)).toThrow(/event id/);
+    expect(seen.length).toBe(before);
+  });
+
+  test("deleteWebhook posts to the delete route", async () => {
+    const { client, seen } = webhookServer(true);
+    expect(await client.deleteWebhook()).toEqual({ ok: true, removed: true });
+    const call = seen.find((s) => s.path === "/api/webhook/delete")!;
+    expect(call.method).toBe("POST");
+    expect(call.auth).toBe("Bearer t0k");
   });
 });

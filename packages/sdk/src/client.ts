@@ -75,6 +75,7 @@ import {
   type Verifier,
   type VoteStatus,
   type VoteWeek,
+  type WebhookEventType,
 } from "@sealcove/core";
 import { SealCoveError } from "./errors.ts";
 
@@ -121,6 +122,79 @@ export interface SealCoveClientOptions {
   maxLockUsdg?: string;
   /** Fetch implementation (tests). */
   fetch?: typeof fetch;
+}
+
+/** A registered webhook endpoint (`GET /api/webhook`). Times are unix seconds. */
+export interface WebhookInfo {
+  url: string;
+  /** False after the server switched the endpoint off for repeated failures; `setWebhook` with the same URL turns it back on. */
+  active: boolean;
+  createdAt: number;
+  failures: number;
+  lastOkAt: number | null;
+  lastError: string | null;
+  deactivatedAt: number | null;
+  /** While a rotated-out secret still signs next to the new one: when that stops. */
+  previousSecretValidUntil: number | null;
+  events: WebhookEventType[];
+  availableEvents: WebhookEventType[];
+}
+
+export interface SetWebhookInput {
+  /** Public HTTPS URL. The same URL again rotates the secret (the old one keeps signing for 24 hours); a new URL starts fresh. */
+  url: string;
+  /** Subscribe to these events only; omitted = keep the current choice on a rotation, all events on a new URL. */
+  events?: WebhookEventType[];
+}
+
+export interface SetWebhookResult {
+  url: string;
+  /** The signing secret (`whsec_...`). Returned only here: store it now. */
+  secret: string;
+  secretShownOnce: true;
+  previousSecretValidUntil: number | null;
+  /** The server's one-line description of the signature header. */
+  signature: string;
+  events: WebhookEventType[];
+  availableEvents: WebhookEventType[];
+}
+
+export interface WebhookTestResult {
+  ok: boolean;
+  /** The HTTP status the endpoint answered; null when nothing was received. */
+  status: number | null;
+  error: string | null;
+}
+
+export type WebhookDeliveryStatus = "pending" | "delivered" | "failed";
+
+export interface WebhookDelivery {
+  /** `evt_<n>`, also the `x-sealcove-delivery` header and the payload `id`. */
+  id: string;
+  type: WebhookEventType;
+  taskId: string;
+  milestone: number | null;
+  createdAt: number;
+  status: WebhookDeliveryStatus;
+  attempts: number;
+  lastAttemptAt: number | null;
+  lastStatus: number | null;
+  lastError: string | null;
+  deliveredAt: number | null;
+  nextAttemptAt: number | null;
+}
+
+export interface WebhookDeliveryPage {
+  deliveries: WebhookDelivery[];
+  /** Pass back as `before` for the next (older) page; null = last page. */
+  nextBefore: number | null;
+}
+
+export interface WebhookDeliveriesQuery {
+  /** 1–200, default 50. */
+  limit?: number;
+  status?: WebhookDeliveryStatus;
+  before?: number;
 }
 
 export interface PostTaskInput {
@@ -517,6 +591,44 @@ export class SealCoveClient {
   async isHolder(): Promise<boolean> {
     if (!(await this.config()).token) return false;
     return (await this.getVote()).isHolder === true;
+  }
+
+  /** This wallet's webhook endpoint and its delivery health, or null when none is registered. */
+  async getWebhook(): Promise<WebhookInfo | null> {
+    const r = await this.call<WebhookInfo | { url: null }>("GET", "/api/webhook");
+    return r.url === null ? null : r;
+  }
+
+  /** Registers (or rotates) the endpoint. The returned `secret` is shown once: verify deliveries with core's `verifyWebhookSignature`. */
+  setWebhook(input: SetWebhookInput): Promise<SetWebhookResult> {
+    if (!input.url) fail("url is required");
+    return this.call("POST", "/api/webhook", { body: { url: input.url, events: input.events } });
+  }
+
+  /** Sends a signed `webhook.test` to the endpoint right now. A failing endpoint is reported in the result, not thrown; 404 without a webhook. */
+  testWebhook(): Promise<WebhookTestResult> {
+    return this.call("POST", "/api/webhook/test", { body: {} });
+  }
+
+  /** Delivery log, newest first. Events are kept 30 days. */
+  webhookDeliveries(q: WebhookDeliveriesQuery = {}): Promise<WebhookDeliveryPage> {
+    const params = new URLSearchParams();
+    if (q.limit !== undefined) params.set("limit", String(q.limit));
+    if (q.status) params.set("status", q.status);
+    if (q.before !== undefined) params.set("before", String(q.before));
+    const qs = params.size ? `?${params}` : "";
+    return this.call("GET", `/api/webhook/deliveries${qs}`);
+  }
+
+  /** Queues one logged event again under the same id (`x-sealcove-attempt` restarts at 1). 409 while the webhook is switched off. */
+  redeliverWebhook(id: string): Promise<{ ok: true; id: string; queued: true }> {
+    if (!/^evt_\d{1,15}$/.test(id)) fail("id must be an event id such as evt_123");
+    return this.call("POST", "/api/webhook/redeliver", { body: { id } });
+  }
+
+  /** Removes the endpoint and its delivery log. `removed` is false when none was registered. */
+  deleteWebhook(): Promise<{ ok: true; removed: boolean }> {
+    return this.call("POST", "/api/webhook/delete", { body: {} });
   }
 
   async sync(id: string): Promise<PublicTask> {

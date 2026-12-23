@@ -53,6 +53,8 @@ export const NAV_GROUPS: NavGroup[] = [
     items: [
       { key: "res-docs", label: "Documentation", icon: "book", href: "/docs/", keywords: "docs guide how it works", resource: true },
       { key: "res-agents", label: "Agent tools", icon: "link", href: "/docs/agents.html", keywords: "sdk mcp api agents", resource: true },
+      // The one app page among the site's links: signed-in, so it keeps its active state and a hash route.
+      { key: "webhook", label: "Webhook", icon: "server", href: "#/webhook", keywords: "notify events callback signed secret deliveries integration endpoint" },
       { key: "res-verify", label: "Verify contracts", icon: "shield", href: "/docs/verify", keywords: "audit check chain addresses", resource: true },
     ],
   },

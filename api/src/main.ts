@@ -3,6 +3,8 @@ import { createApp } from "./app.ts";
 import { createViemChain, waitForEscrow } from "./chain.ts";
 import { settingsFromEnv } from "./config.ts";
 import { openDb } from "./db.ts";
+import { createEscrowWatcher } from "./watch-escrow.ts";
+import { loadWebhookKey } from "./secretbox.ts";
 import { MAX_REQUEST_BYTES } from "./http.ts";
 
 export { createApp } from "./app.ts";
@@ -26,7 +28,7 @@ if (import.meta.main) {
   });
   // The API answers 503 until the escrow has been read once; the site itself is served from the first second.
   let ready = false;
-  const app = createApp({ db, chain, config: s.config, sweepIntervalSeconds: s.syncIntervalSeconds, isReady: () => ready });
+  const app = createApp({ db, chain, config: s.config, webhookKey: loadWebhookKey(process.env, s.dbPath), sweepIntervalSeconds: s.syncIntervalSeconds, isReady: () => ready });
   const isLoopback = (ip: string | undefined) => ip === "127.0.0.1" || ip === "::1" || ip === "::ffff:127.0.0.1";
   const server = Bun.serve({
     port: s.port,
@@ -52,11 +54,15 @@ if (import.meta.main) {
   );
 
   let timer: ReturnType<typeof setInterval> | undefined;
+  let notifyTimer: ReturnType<typeof setInterval> | undefined;
+  let watchTimer: ReturnType<typeof setInterval> | undefined;
   let stopping = false;
   const stop = async () => {
     if (stopping) return;
     stopping = true;
     clearInterval(timer);
+    clearInterval(notifyTimer);
+    clearInterval(watchTimer);
     // Stop accepting, then let relays in flight finish before the database goes away.
     void server.stop();
     const clean = await app.drain(DRAIN_MS);
@@ -80,6 +86,22 @@ if (import.meta.main) {
   // A TOKEN_ADDRESS that is not an ERC-20 would silently make everyone a non-holder: say so at boot (not fatal: the RPC may be flapping).
   if (s.config.token) {
     chain.tokenDecimals(s.config.token.address).catch((err) => console.error(`[api] TOKEN_ADDRESS ${s.config.token!.address} is not readable as an ERC-20: ${err instanceof Error ? err.message : String(err)}`));
+  }
+
+  // Webhooks do not wait for the chain sweep: events the API itself wrote go out within a few seconds.
+  if (s.notifyIntervalSeconds > 0) {
+    notifyTimer = setInterval(() => {
+      if (!stopping) app.notify().catch((err) => console.error("[api] webhook pass failed", err));
+    }, s.notifyIntervalSeconds * 1000);
+  }
+
+  // On-chain changes that bypass the API (a claim or a ruling sent straight to the escrow) are noticed from the escrow's logs within seconds.
+  if (s.escrowWatchIntervalSeconds > 0) {
+    const watcher = createEscrowWatcher({ db, chain, syncTask: (id) => app.syncTask(id) });
+    console.log(`[api] escrow watcher: reading the escrow's logs every ${s.escrowWatchIntervalSeconds} s`);
+    watchTimer = setInterval(() => {
+      if (!stopping) void watcher.pass();
+    }, s.escrowWatchIntervalSeconds * 1000);
   }
 
   // The chain is the source of truth: re-read open agreements (direct calls, missed events) and retry reputation feedback.

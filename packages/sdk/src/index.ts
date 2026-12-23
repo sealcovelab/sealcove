@@ -15,5 +15,13 @@ export type {
   DisputeEvidence,
   OpenedEvidence,
   ArbiterCase,
+  WebhookInfo,
+  SetWebhookInput,
+  SetWebhookResult,
+  WebhookTestResult,
+  WebhookDelivery,
+  WebhookDeliveryStatus,
+  WebhookDeliveryPage,
+  WebhookDeliveriesQuery,
 } from "./client.ts";
 export { SealCoveError } from "./errors.ts";

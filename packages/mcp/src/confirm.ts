@@ -1,9 +1,9 @@
 import type { Address } from "viem";
-import { randomHex } from "@sealcove/core";
+import { randomHex, type WebhookEventType } from "@sealcove/core";
 
 export const CONFIRM_TTL_MS = 10 * 60 * 1000;
 
-export type PendingKind = "approve_and_lock" | "release" | "dispute" | "claim" | "expire_dispute" | "attest" | "resolve";
+export type PendingKind = "approve_and_lock" | "release" | "dispute" | "claim" | "expire_dispute" | "attest" | "resolve" | "webhook_set" | "webhook_delete";
 
 export interface Pending {
   kind: PendingKind;
@@ -14,7 +14,7 @@ export interface Pending {
   /** One line for the human: what exactly will be signed. Printed with the code when out-of-band confirmation is on. */
   label: string;
   /** What the human saw in the summary and the confirming call must not change (reason, split, attest secret). */
-  detail?: { reason?: string; toPayeeUsdg?: string; secret?: string; artifactHash?: string };
+  detail?: { reason?: string; toPayeeUsdg?: string; secret?: string; artifactHash?: string; webhook?: { url: string; events?: WebhookEventType[] } };
   expires: number;
 }
 

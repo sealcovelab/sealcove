@@ -50,7 +50,7 @@ import { ATTESTATION_VALIDITY_SECONDS } from "../src/chain.ts";
 import type { ServerConfig } from "../src/config.ts";
 import { openDb } from "../src/db.ts";
 import { DEFAULT_LIMITS, type Limits } from "../src/limits.ts";
-import { FakeChain } from "./fake-chain.ts";
+import { FakeChain, TEST_WEBHOOK_KEY } from "./fake-chain.ts";
 
 const anvil = (i: number): Hex => toHex(mnemonicToAccount("test test test test test test test test test test test junk", { addressIndex: i }).getHdKey().privateKey!);
 
@@ -95,7 +95,7 @@ setDefaultTimeout(120_000);
 let now = Math.floor(Date.now() / 1000);
 const db = openDb(":memory:");
 const chain = new FakeChain(config, () => now, KEYS.relayer, KEYS.verifier);
-const app: App = createApp({ db, chain, config, now: () => now });
+const app: App = createApp({ webhookKey: TEST_WEBHOOK_KEY, db, chain, config, now: () => now });
 
 interface Actor {
   account: PrivateKeyAccount;
@@ -531,6 +531,7 @@ describe("posting and requesting", () => {
   test("auto-release needs a verifier key on the server", async () => {
     const dbNo = openDb(":memory:");
     const noVerifier = createApp({
+      webhookKey: TEST_WEBHOOK_KEY,
       db: dbNo,
       chain: new FakeChain({ ...config, verifier: null }, () => now, KEYS.relayer),
       config: { ...config, verifier: null },
@@ -796,7 +797,7 @@ describe("review window: dispute, respond, arbiter, claim", () => {
 
   test("evidence cannot be filed before the arbiter registered keys", async () => {
     const dbNew = openDb(":memory:");
-    const fresh1 = createApp({ db: dbNew, chain: new FakeChain(config, () => now, KEYS.relayer), config, now: () => now });
+    const fresh1 = createApp({ webhookKey: TEST_WEBHOOK_KEY, db: dbNew, chain: new FakeChain(config, () => now, KEYS.relayer), config, now: () => now });
     expect((await call("GET", "/api/config", { on: fresh1 })).json).toMatchObject({ arbiterKey: null, arbiterKeyPq: null });
     const r = await fresh();
     const login = await call("POST", "/api/auth/verify?token=1", { body: await siwe(r.account, {}, fresh1), on: fresh1 });
@@ -1679,7 +1680,7 @@ describe("public proof and metrics leak nothing sealed", () => {
     now += 60; // past the metrics cache
     const json = (await call("GET", "/api/metrics")).json;
     expect(Object.keys(json).sort()).toEqual(
-      ["arbiterKeyRegistered", "disputes", "generatedAt", "milestones", "money", "people", "releases", "reputation", "tasks", "teamTest", "timing"].sort(),
+      ["arbiterKeyRegistered", "disputes", "generatedAt", "milestones", "money", "people", "releases", "reputation", "tasks", "teamTest", "timing", "webhooks"].sort(),
     );
     expect(json.disputes.opened).toBeGreaterThanOrEqual(8);
     expect(json.disputes).toEqual(
@@ -1936,6 +1937,7 @@ describe("http surface", () => {
 /** Another API instance on the same database and chain, with its own limits and its own rate-limit counters. */
 const appWith = (limits: Partial<Limits> = {}, extra: Partial<ServerConfig> = {}, opts: { fresh?: boolean; sweepIntervalSeconds?: number; isReady?: () => boolean } = {}): App =>
   createApp({
+    webhookKey: TEST_WEBHOOK_KEY,
     db: opts.fresh ? openDb(":memory:") : db,
     chain: opts.fresh ? new FakeChain(config, () => now, KEYS.relayer, KEYS.verifier) : chain,
     config: { ...config, limits: { ...config.limits, ...limits }, ...extra },
@@ -2192,6 +2194,7 @@ describe("sync and the sweeper (B-6, B-7)", () => {
   test("B-7: the sweep rotates through every task; junk tasks cannot starve a real one", async () => {
     const sdb = openDb(":memory:");
     const sweeper = createApp({
+      webhookKey: TEST_WEBHOOK_KEY,
       db: sdb,
       chain: new FakeChain(config, () => now, KEYS.relayer, KEYS.verifier),
       config: { ...config, limits: { ...config.limits, sweepBatch: 2 } },

@@ -44,6 +44,18 @@ const id = agreementIdOf("0x…SealCoveEscrow", CHAIN_ID, {
 });
 ```
 
+Receiving webhooks: `verifyWebhookSignature` checks the `x-sealcove-signature` header (HMAC-SHA256 of `<t>.<raw body>`, any number of `v1` entries during a secret rotation, 5 minute tolerance) without `node:crypto` (tested on Node and Bun; the browser app bundles the package). `WebhookEvent` and `WebhookEventType` type the payload.
+
+```ts
+import { verifyWebhookSignature, type WebhookEvent } from "@sealcove/core";
+
+const raw = await request.text(); // the exact bytes, before JSON.parse
+if (!verifyWebhookSignature({ secret: process.env.SEALCOVE_WEBHOOK_SECRET!, rawBody: raw, header: request.headers.get("x-sealcove-signature") })) {
+  return new Response("bad signature", { status: 401 });
+}
+const event = JSON.parse(raw) as WebhookEvent;
+```
+
 Other exports: `canonicalJSON`, `commitmentOf`, `receiptHashOf`, the escrow ABI and typed-data builders (`escrow.ts`), the x402 header codecs and offer checks (`x402.ts`), `robinhoodChain()`, `USDG`, `PILOT` limits.
 
 The wire and contract rules are in [docs/protocol.md](https://github.com/sealcovelab/sealcove/blob/main/docs/protocol.md).

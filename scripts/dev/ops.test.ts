@@ -196,9 +196,10 @@ describe("notify.sh", () => {
 // ---- watchdog ------------------------------------------------------------------------------------------------
 describe("watch.sh alerting", () => {
   let keysRegistered = false;
+  let webhookLag: number | null = null;
   const api = Bun.serve({
     port: 0,
-    fetch: () => Response.json({ relayer: "0x1111111111111111111111111111111111111111", escrow: "0x2222222222222222222222222222222222222222", chainId: 4663, ...(keysRegistered ? { arbiterKeyPq: "0xabc" } : {}) }),
+    fetch: () => Response.json({ relayer: "0x1111111111111111111111111111111111111111", escrow: "0x2222222222222222222222222222222222222222", chainId: 4663, ...(keysRegistered ? { arbiterKeyPq: "0xabc" } : {}), webhooks: { oldestDueSeconds: webhookLag } }),
   });
   afterAll(() => api.stop(true));
   const stubs = (h: string) => {
@@ -268,6 +269,42 @@ esac
     expect((await watch(h)).code).toBe(0);
   });
 
+  test("a webhook queue whose oldest due event has waited too long is a problem; a short wait or none is not", async () => {
+    const h = home(); stubs(h);
+    writeFileSync(join(h, ".sealcove", "db-backups", "sealcove-20261215T010000Z.db.gz"), "x");
+    keysRegistered = true; sent.length = 0;
+    webhookLag = null;
+    expect((await watch(h)).code).toBe(0);
+    webhookLag = 5 * 60;
+    expect((await watch(h)).code).toBe(0);
+    webhookLag = 20 * 60;
+    const stuck = await watch(h);
+    expect(stuck.code).toBe(1);
+    expect(stuck.err).toContain("webhook queue is stuck: the oldest due event has waited 20 minutes");
+    webhookLag = null;
+    expect((await watch(h)).code).toBe(0);
+  });
+
+  test("once configured, a restore drill that never ran (after the grace period) or went stale is a problem", async () => {
+    const h = home(); stubs(h);
+    writeFileSync(join(h, ".sealcove", "db-backups", "sealcove-20261215T010000Z.db.gz"), "x");
+    keysRegistered = true; webhookLag = null; sent.length = 0;
+    writeFileSync(join(h, ".sealcove", "offsite.env"), "# configured\n");
+    writeFileSync(join(h, ".sealcove", ".offsite-ok"), "");
+    expect((await watch(h)).code).toBe(0); // just configured: the first drill is not due yet
+    const old = new Date(Date.now() - 3 * 86400_000);
+    utimesSync(join(h, ".sealcove", "offsite.env"), old, old);
+    const never = await watch(h);
+    expect(never.code).toBe(1);
+    expect(never.err).toContain("restore drill has never succeeded");
+    writeFileSync(join(h, ".sealcove", ".offsite-verified"), "verify ok\n");
+    expect((await watch(h)).code).toBe(0);
+    utimesSync(join(h, ".sealcove", ".offsite-verified"), old, old);
+    const stale = await watch(h);
+    expect(stale.code).toBe(1);
+    expect(stale.err).toContain("no successful off-box restore drill in the last 36 hours");
+  });
+
   test("a failed delivery is retried on the next run instead of being recorded as sent", async () => {
     const h = home(); stubs(h);
     writeFileSync(join(h, ".sealcove", "db-backups", "sealcove-20261215T010000Z.db.gz"), "x");
@@ -286,10 +323,12 @@ describe("offsite-backup.sh", () => {
     OFFSITE_S3_ENDPOINT: `http://127.0.0.1:${s3.port}`, OFFSITE_S3_BUCKET: "bucket", OFFSITE_S3_REGION: "auto",
     OFFSITE_S3_ACCESS_KEY: AK, OFFSITE_S3_SECRET_KEY: SK, OFFSITE_ENV_FILE: join(h, "none.env"), ...extra,
   });
-  const withBackup = (h: string, name = `sealcove-${stamp}.db.gz`, content = "pretend-sqlite-" + Math.random()) => {
+  function withBackup(h: string, name?: string, content?: string): string;
+  function withBackup(h: string, name: string, content: Uint8Array): Uint8Array;
+  function withBackup(h: string, name = `sealcove-${stamp}.db.gz`, content: string | Uint8Array = "pretend-sqlite-" + Math.random()) {
     writeFileSync(join(h, ".sealcove", "db-backups", name), content);
     return content;
-  };
+  }
   const pass = (h: string) => { const f = join(h, "pass"); writeFileSync(f, "correct horse battery staple\n", { mode: 0o600 }); return f; };
   const gpgDecrypt = (h: string, data: Uint8Array, passFile: string) => {
     const f = join(h, "dl.gpg"); writeFileSync(f, data);
@@ -297,6 +336,26 @@ describe("offsite-backup.sh", () => {
     return p.stdout.toString();
   };
   const reset = () => { objects.clear(); s3log.length = 0; s3Truncate = false; };
+  /** UTC stamp as used in object names, `min` minutes in the past. */
+  const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
+  const DAY = 24 * 60;
+  const dbKey = (min: number) => `db/sealcove-${ago(min)}.db.gz.gpg`;
+  const secKey = (min: number) => `secrets/secrets-${ago(min)}.tgz.gpg`;
+  const srcKey = (min: number) => `source/sealcove-${ago(min)}.bundle.gpg`;
+  const putRemote = (...keys: string[]) => keys.forEach((k) => objects.set(`sealcove/${k}`, new Uint8Array([1])));
+  const remote = () => [...objects.keys()].map((k) => k.replace(/^sealcove\//, "")).sort();
+  const deletes = () => s3log.filter((l) => l.startsWith("DELETE"));
+  /** A gzipped sqlite file, like backup-db.sh makes. */
+  const sqliteGz = (h: string, sql = "create table tasks(id integer); create table milestones(id integer); insert into tasks values (1),(2),(3);") => {
+    const f = join(h, "mk.db"); rmSync(f, { force: true });
+    expect(Bun.spawnSync(["sqlite3", f, sql]).exitCode).toBe(0);
+    return Buffer.from(Bun.gzipSync(readFileSync(f)));
+  };
+  const upload = async (h: string, env: Record<string, string>) => {
+    const r = await run("offsite-backup.sh", [], env, h);
+    expect({ code: r.code, err: r.err }).toEqual({ code: 0, err: "" });
+  };
+  const verifyRun = (h: string, env: Record<string, string>) => run("offsite-backup.sh", ["--verify"], env, h);
 
   test("uploads the newest backup encrypted, signed requests are accepted, plaintext never leaves", async () => {
     reset();
@@ -412,6 +471,207 @@ describe("offsite-backup.sh", () => {
     withBackup(h, "sealcove-20261215T030000Z.db.gz", "later");
     expect((await run("offsite-backup.sh", [], env, h)).code).toBe(0);
     expect(count()).toBe(n + 3);
+  });
+
+  test("--verify restores the newest backup and secrets, prints a summary and records the success", async () => {
+    reset();
+    const h = home(); const pf = pass(h);
+    writeFileSync(join(h, ".sealcove", "prod-v2.env"), "RELAYER_KEY=0xdeadbeef\n");
+    writeFileSync(join(h, ".sealcove", "verifier.key"), "0xverifier\n");
+    withBackup(h, `sealcove-${ago(30)}.db.gz`, sqliteGz(h));
+    const env = s3env(h, { OFFSITE_PASSPHRASE_FILE: pf, OFFSITE_INCLUDE_SECRETS: "1", OFFSITE_SECRET_FILES: "prod-v2.env verifier.key" });
+    await upload(h, env);
+    const marker = join(h, ".sealcove", ".offsite-verified");
+    expect(existsSync(marker)).toBe(false);
+    const r = await verifyRun(h, env);
+    expect({ code: r.code, err: r.err }).toEqual({ code: 0, err: "" });
+    expect(r.out.trim().split("\n")).toHaveLength(1);
+    expect(r.out).toContain("verify ok");
+    expect(r.out).toMatch(/db\/sealcove-\d{8}T\d{6}Z\.db\.gz\.gpg \(age 3\dm, \d+ bytes, integrity ok, tasks=3 milestones=0\)/);
+    expect(r.out).toContain("members prod-v2.env verifier.key");
+    expect(existsSync(marker)).toBe(true);
+    expect(s3log.some((l) => l.includes("->"))).toBe(false);
+  });
+
+  test("--verify picks the newest object by name and fails on a stale one, naming the stopped uploads", async () => {
+    reset();
+    const h = home(); const pf = pass(h);
+    withBackup(h, `sealcove-${ago(10 * 60)}.db.gz`, sqliteGz(h));
+    const env = s3env(h, { OFFSITE_PASSPHRASE_FILE: pf });
+    await upload(h, env);
+    const stale = await verifyRun(h, env);
+    expect(stale.code).toBe(1);
+    expect(stale.err).toContain("uploads have stopped");
+    expect(existsSync(join(h, ".sealcove", ".offsite-verified"))).toBe(false);
+    expect((await verifyRun(h, { ...env, OFFSITE_VERIFY_MAX_AGE_MIN: "700" })).code).toBe(0);
+    // an older object that restores fine must not hide a newer one that does not
+    const newer = dbKey(5);
+    putRemote(newer); // not even gpg data
+    const bad = await verifyRun(h, { ...env, OFFSITE_VERIFY_MAX_AGE_MIN: "700" });
+    expect(bad.code).toBe(1);
+    expect(bad.err).toContain(`cannot decrypt ${newer}`);
+  });
+
+  test("--verify fails on garbage, a non-database, a database without the schema, an empty store and a wrong passphrase", async () => {
+    reset();
+    const h = home(); const pf = pass(h);
+    const env = s3env(h, { OFFSITE_PASSPHRASE_FILE: pf });
+    const marker = join(h, ".sealcove", ".offsite-verified");
+    const empty = await verifyRun(h, env);
+    expect(empty.code).toBe(1);
+    expect(empty.err).toContain("no db object");
+
+    putRemote(dbKey(5));
+    expect((await verifyRun(h, env)).err).toContain("cannot decrypt");
+
+    const cases: [string, Uint8Array, string][] = [
+      ["not gzip", Buffer.from("plain text, not gzip"), "valid gzip"],
+      ["not a database", Buffer.from(Bun.gzipSync(Buffer.from("this is not sqlite, but long enough to look like a file ".repeat(100)))), "integrity_check"],
+      ["no schema", sqliteGz(h, "create table tasks(id integer);"), "tasks and milestones"],
+    ];
+    for (const [label, content, reason] of cases) {
+      objects.clear(); rmSync(join(h, ".sealcove", ".offsite-last"), { force: true });
+      withBackup(h, `sealcove-${ago(20)}.db.gz`, content);
+      await upload(h, env);
+      const r = await verifyRun(h, env);
+      expect({ label, code: r.code }).toEqual({ label, code: 1 });
+      expect(r.err).toContain(reason);
+    }
+    expect(existsSync(marker)).toBe(false);
+
+    objects.clear(); rmSync(join(h, ".sealcove", ".offsite-last"), { force: true });
+    withBackup(h, `sealcove-${ago(20)}.db.gz`, sqliteGz(h));
+    await upload(h, env);
+    const other = join(h, "other"); writeFileSync(other, "another passphrase\n", { mode: 0o600 });
+    const wrong = await verifyRun(h, { ...env, OFFSITE_PASSPHRASE_FILE: other });
+    expect(wrong.code).toBe(1);
+    expect(wrong.err).toContain("cannot decrypt");
+    expect(existsSync(marker)).toBe(false);
+  });
+
+  test("--verify compares the secrets archive with the configured key files that exist locally", async () => {
+    reset();
+    const h = home(); const pf = pass(h);
+    writeFileSync(join(h, ".sealcove", "prod-v2.env"), "RELAYER_KEY=0xdeadbeef\n");
+    withBackup(h, `sealcove-${ago(30)}.db.gz`, sqliteGz(h));
+    const env = s3env(h, { OFFSITE_PASSPHRASE_FILE: pf, OFFSITE_INCLUDE_SECRETS: "1", OFFSITE_SECRET_FILES: "prod-v2.env verifier.key" });
+    await upload(h, env);
+    expect((await verifyRun(h, env)).code).toBe(0); // verifier.key does not exist locally, so the archive need not hold it
+
+    writeFileSync(join(h, ".sealcove", "verifier.key"), "0xverifier\n"); // added after the last upload
+    const r = await verifyRun(h, env);
+    expect(r.code).toBe(1);
+    expect(r.err).toContain("verifier.key");
+    expect(r.err).toContain("configured key files");
+
+    for (const k of [...objects.keys()]) if (k.includes("/secrets/")) objects.delete(k);
+    const none = await verifyRun(h, env);
+    expect(none.code).toBe(1);
+    expect(none.err).toContain("no secrets object");
+  });
+
+  test("--verify in public-key mode checks only the packet header without a private key, and fully with one", async () => {
+    reset();
+    const h = home();
+    const keyHome = join(h, "kh"); mkdirSync(keyHome, { mode: 0o700 });
+    const g = (args: string[], gh: string) => Bun.spawnSync(["gpg", "--batch", "--yes", "--quiet", ...args], { env: { ...process.env, GNUPGHOME: gh }, stdout: "pipe", stderr: "pipe" });
+    expect(g(["--passphrase", "", "--pinentry-mode", "loopback", "--quick-gen-key", "ops@sealcove.test", "default", "default", "never"], keyHome).exitCode).toBe(0);
+    const serverGpg = join(h, ".sealcove", "gnupg"); mkdirSync(serverGpg, { recursive: true, mode: 0o700 });
+    const pubFile = join(h, "pub.gpg"); writeFileSync(pubFile, g(["--export", "ops@sealcove.test"], keyHome).stdout);
+    expect(g(["--import", pubFile], serverGpg).exitCode).toBe(0);
+    withBackup(h, `sealcove-${ago(30)}.db.gz`, sqliteGz(h));
+    const env = s3env(h, { OFFSITE_GPG_RECIPIENT: "ops@sealcove.test" });
+    await upload(h, env);
+
+    const partial = await verifyRun(h, env);
+    expect({ code: partial.code, err: partial.err }).toEqual({ code: 0, err: "" });
+    expect(partial.out).toContain("decryption NOT verified");
+    expect(partial.out).toContain("gpg header ok");
+    expect(partial.out).not.toContain("integrity ok");
+
+    const newer = dbKey(5);
+    putRemote(newer); // newest object is not an encrypted file at all
+    const bad = await verifyRun(h, env);
+    expect(bad.code).toBe(1);
+    expect(bad.err).toContain("valid gpg packet");
+    objects.delete(`sealcove/${newer}`);
+
+    const secretKey = join(h, "secret.gpg"); writeFileSync(secretKey, g(["--pinentry-mode", "loopback", "--passphrase", "", "--export-secret-keys", "ops@sealcove.test"], keyHome).stdout);
+    expect(g(["--pinentry-mode", "loopback", "--passphrase", "", "--import", secretKey], serverGpg).exitCode).toBe(0);
+    const full = await verifyRun(h, env);
+    expect({ code: full.code, err: full.err }).toEqual({ code: 0, err: "" });
+    expect(full.out).toContain("integrity ok, tasks=3");
+    expect(full.out).not.toContain("NOT verified");
+  });
+
+  test("retention: old db and secrets objects go, the newest 3 of each stay, source keeps 5, unknown names are never touched", async () => {
+    reset();
+    const h = home(); const pf = pass(h);
+    withBackup(h, `sealcove-${ago(10)}.db.gz`, "fresh");
+    const unknown = ["db/notes.txt", "db/sealcove-2026.db.gz.gpg", "db/sealcove-20200101T000000Z.db.gz", "db/sub/sealcove-20200101T000000Z.db.gz.gpg", "other/sealcove-20200101T000000Z.db.gz.gpg", "probe/probe-20200101T000000Z.gpg"];
+    const oldDb = [dbKey(40 * DAY), dbKey(35 * DAY), dbKey(31 * DAY)];
+    const keepDb = [dbKey(29 * DAY), dbKey(1 * DAY)];
+    putRemote(...unknown, ...oldDb, ...keepDb);
+    // secrets: all older than the limit, so only "the newest 3" protects them
+    const secs = [secKey(90 * DAY), secKey(80 * DAY), secKey(70 * DAY), secKey(60 * DAY)];
+    putRemote(...secs);
+    const srcs = [7, 6, 5, 4, 3, 2, 1].map((d) => srcKey(d * DAY)); // none old, still only 5 are kept
+    putRemote(...srcs);
+    const r = await run("offsite-backup.sh", [], s3env(h, { OFFSITE_PASSPHRASE_FILE: pf }), h);
+    expect(r.code).toBe(0);
+    const left = remote();
+    for (const k of [...oldDb, secs[0]!, ...srcs.slice(0, 2)]) { expect(left).not.toContain(k); expect(r.out).toContain(`deleted ${k}`); }
+    for (const k of [...unknown, ...keepDb, ...secs.slice(1), ...srcs.slice(2)]) expect(left).toContain(k);
+    expect(left.filter((k) => /^db\/sealcove-\d{8}T\d{6}Z\.db\.gz\.gpg$/.test(k))).toHaveLength(keepDb.length + 1); // + the fresh upload
+    expect(existsSync(join(h, ".sealcove", ".offsite-ok"))).toBe(true);
+  });
+
+  test("retention keeps the newest 3 even when every object is old, and deletes nothing from an empty listing", async () => {
+    reset();
+    const h = home(); const pf = pass(h);
+    const name = `sealcove-${ago(100 * DAY)}.db.gz`;
+    withBackup(h, name, "ancient");
+    writeFileSync(join(h, ".sealcove", ".offsite-last"), name); // already uploaded: the run is only the prune
+    const env = s3env(h, { OFFSITE_PASSPHRASE_FILE: pf });
+    expect((await run("offsite-backup.sh", [], env, h)).code).toBe(0);
+    expect(deletes()).toHaveLength(0); // empty store
+
+    const all = [dbKey(100 * DAY), dbKey(90 * DAY), dbKey(80 * DAY), dbKey(70 * DAY), dbKey(60 * DAY)];
+    putRemote(...all);
+    expect((await run("offsite-backup.sh", [], env, h)).code).toBe(0);
+    expect(remote()).toEqual(all.slice(2).sort());
+  });
+
+  test("--prune-dry-run lists what would go and deletes nothing, even without a local backup", async () => {
+    reset();
+    const h = home(); const pf = pass(h);
+    const all = [dbKey(100 * DAY), dbKey(90 * DAY), dbKey(80 * DAY), dbKey(70 * DAY), secKey(5 * DAY)];
+    putRemote(...all);
+    const r = await run("offsite-backup.sh", ["--prune-dry-run"], s3env(h, { OFFSITE_PASSPHRASE_FILE: pf }), h);
+    expect(r.code).toBe(0);
+    expect(r.out.trim().split("\n")).toEqual([`would delete ${all[0]}`]);
+    expect(remote()).toEqual([...all].sort());
+    expect(deletes()).toHaveLength(0);
+  });
+
+  test("OFFSITE_KEEP_DAYS=0 keeps everything, a custom limit is honoured and a bad value is rejected", async () => {
+    reset();
+    const h = home(); const pf = pass(h);
+    const name = `sealcove-${ago(100 * DAY)}.db.gz`;
+    withBackup(h, name, "ancient");
+    writeFileSync(join(h, ".sealcove", ".offsite-last"), name);
+    const all = [dbKey(100 * DAY), dbKey(50 * DAY), dbKey(25 * DAY), dbKey(20 * DAY), dbKey(15 * DAY), dbKey(2 * DAY)];
+    putRemote(...all);
+    const env = s3env(h, { OFFSITE_PASSPHRASE_FILE: pf });
+    const off = await run("offsite-backup.sh", [], { ...env, OFFSITE_KEEP_DAYS: "0" }, h);
+    expect(off.code).toBe(0);
+    expect(remote()).toEqual([...all].sort());
+    expect(deletes()).toHaveLength(0);
+    expect((await run("offsite-backup.sh", [], { ...env, OFFSITE_KEEP_DAYS: "7" }, h)).code).toBe(0);
+    expect(remote()).toEqual(all.slice(3).sort()); // 25 days is past the 7-day limit and outside the newest 3
+    const bad = await run("offsite-backup.sh", [], { ...env, OFFSITE_KEEP_DAYS: "-1" }, h);
+    expect(bad.code).not.toBe(0);
+    expect(bad.err).toContain("OFFSITE_KEEP_DAYS");
   });
 
   test("--check uploads, verifies and deletes a probe; --list pages through results; --get downloads", async () => {

@@ -56,6 +56,10 @@ export interface EnvSettings {
   fromBlock: bigint;
   /** Seconds between background chain syncs; 0 disables the sweeper. */
   syncIntervalSeconds: number;
+  /** Seconds between webhook passes (queue + deliver); 0 = webhooks only go out with the chain sweep. */
+  notifyIntervalSeconds: number;
+  /** Seconds between reads of the escrow's new logs (on-chain changes reach the database within about this long); 0 = off, the sweeper alone notices them. */
+  escrowWatchIntervalSeconds: number;
   /** Further RPC endpoints tried when `config.rpcUrl` fails (`RPC_URL_FALLBACKS`, comma separated). Never published. */
   rpcFallbackUrls: string[];
 }
@@ -191,6 +195,12 @@ export function settingsFromEnv(env: Record<string, string | undefined> = proces
   const syncIntervalSeconds = Number(env.SYNC_INTERVAL_SECONDS ?? 60);
   if (!Number.isInteger(syncIntervalSeconds) || syncIntervalSeconds < 0) throw new Error("SYNC_INTERVAL_SECONDS must be a non-negative integer");
 
+  const notifyIntervalSeconds = Number(env.NOTIFY_INTERVAL_SECONDS ?? 5);
+  if (!Number.isInteger(notifyIntervalSeconds) || notifyIntervalSeconds < 0) throw new Error("NOTIFY_INTERVAL_SECONDS must be a non-negative integer");
+
+  const escrowWatchIntervalSeconds = Number(env.ESCROW_WATCH_INTERVAL_SECONDS ?? 10);
+  if (!Number.isInteger(escrowWatchIntervalSeconds) || escrowWatchIntervalSeconds < 0) throw new Error("ESCROW_WATCH_INTERVAL_SECONDS must be a non-negative integer");
+
   return {
     port,
     dbPath: env.DB_PATH || "data/sealcove.db",
@@ -198,6 +208,8 @@ export function settingsFromEnv(env: Record<string, string | undefined> = proces
     verifierPrivateKey,
     fromBlock: BigInt(env.ESCROW_FROM_BLOCK || "0"),
     syncIntervalSeconds,
+    notifyIntervalSeconds,
+    escrowWatchIntervalSeconds,
     rpcFallbackUrls: urlList(env.RPC_URL_FALLBACKS, "RPC_URL_FALLBACKS"),
     config: {
       chainId,

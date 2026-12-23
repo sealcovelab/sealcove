@@ -12,6 +12,7 @@ import {
   parseAbi,
   toHex,
   type Address,
+  type Hash,
   type PublicClient,
   type TypedDataDefinition,
 } from "viem";
@@ -97,6 +98,15 @@ export type EscrowLog =
 
 export type EscrowEvent = EscrowLog["event"];
 
+/** One escrow event as the log watcher needs it: which agreement it concerns and where it was mined. */
+export interface EscrowLogRef {
+  /** Lower-case, as stored in `milestones.agreement_id`. */
+  agreementId: Hex;
+  blockNumber: bigint;
+  /** A reorg that keeps a block number but replaces its content changes the hash, so the watcher syncs the agreement again. */
+  blockHash: Hash;
+}
+
 /** One `NewFeedback` entry of the Reputation Registry written by the relayer. */
 export interface FeedbackLog {
   agentId: string;
@@ -128,6 +138,13 @@ export interface EscrowChain {
   escrowSettings(): Promise<{ arbiter: Address; verifier: Address }>;
   /** Timestamp of the latest block (unix seconds): the clock the escrow's checks use. */
   blockTime(): Promise<number>;
+  /** Number of the latest block. Throws `ChainError` when the RPC cannot be reached. */
+  blockNumber(): Promise<bigint>;
+  /**
+   * Escrow events that name an agreement (its id is topic 1) mined in blocks `from..to`, one `eth_getLogs`, oldest first.
+   * Throws `ChainError` when the RPC refuses (range limits…): the caller halves the span (`collectLogs`).
+   */
+  escrowLogs(from: bigint, to: bigint): Promise<EscrowLogRef[]>;
   /**
    * Every escrow event of agreement `id`, oldest first. `null` when the log lookup failed (RPC range limits…):
    * logs only decorate the record with tx links and settlement details, so callers degrade instead of failing.
@@ -384,6 +401,26 @@ export function createViemChain(o: ViemChainOptions): EscrowChain {
         wrap(e, "reading the latest block");
       }
     },
+    async blockNumber() {
+      try {
+        return await pub.getBlockNumber();
+      } catch (e) {
+        wrap(e, "reading the latest block number");
+      }
+    },
+    async escrowLogs(from, to) {
+      try {
+        const logs = await pub.getLogs({ address: escrow, events: ESCROW_AGREEMENT_EVENTS, fromBlock: from, toBlock: to });
+        const out: EscrowLogRef[] = [];
+        for (const l of logs) {
+          if (l.blockNumber === null || l.blockHash === null || !l.args.id) continue;
+          out.push({ agreementId: l.args.id.toLowerCase() as Hex, blockNumber: l.blockNumber, blockHash: l.blockHash });
+        }
+        return out;
+      } catch (e) {
+        wrap(e, "reading the escrow logs");
+      }
+    },
     async events(id) {
       try {
         // Every escrow event of an agreement carries its id as the first indexed argument (topic 1).
@@ -566,6 +603,17 @@ export async function collectLogs<T>(
 }
 
 const NEW_FEEDBACK = getAbiItem({ abi: REPUTATION_REGISTRY_ABI, name: "NewFeedback" });
+/** The escrow events whose first indexed argument is an agreement id (the others, like `OwnershipTransferred`, are not about one). */
+const ESCROW_AGREEMENT_EVENTS = [
+  getAbiItem({ abi: ESCROW_ABI, name: "Locked" }),
+  getAbiItem({ abi: ESCROW_ABI, name: "Delivered" }),
+  getAbiItem({ abi: ESCROW_ABI, name: "Disputed" }),
+  getAbiItem({ abi: ESCROW_ABI, name: "Released" }),
+  getAbiItem({ abi: ESCROW_ABI, name: "Refunded" }),
+  getAbiItem({ abi: ESCROW_ABI, name: "Resolved" }),
+  getAbiItem({ abi: ESCROW_ABI, name: "DisputeExpired" }),
+  getAbiItem({ abi: ESCROW_ABI, name: "ArbiterReassigned" }),
+] as const;
 /** Block number → timestamp; blocks never change, so entries live for the process (bounded). */
 const blockTimes = new Map<bigint, number>();
 

@@ -6,3 +6,4 @@ export * from "./chain.ts";
 export * from "./escrow.ts";
 export * from "./x402.ts";
 export * from "./erc8004.ts";
+export * from "./webhook.ts";

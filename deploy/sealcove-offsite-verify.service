@@ -1,0 +1,22 @@
+[Unit]
+Description=SeaLCove off-box backup restore drill (download, decrypt and integrity-check the newest stored backup)
+After=network-online.target
+OnFailure=sealcove-alert@%n.service
+# does nothing (and does not fail) until ~/.sealcove/offsite.env exists
+ConditionPathExists=/root/.sealcove/offsite.env
+
+[Service]
+Type=oneshot
+Environment=HOME=/root
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+WorkingDirectory=/root/sealcove-release
+ExecStart=/root/sealcove-release/scripts/ops/offsite-backup.sh --verify
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+# gpg-agent keeps its socket under /run/user/0 when that exists; strict protection makes it read-only and gpg then fails
+# with "failed to start agent" (the "-" skips the path on a boot without a login session, where gpg uses the home dir)
+ReadWritePaths=/root/.sealcove -/run/user/0
+UMask=0077
+TimeoutStartSec=900

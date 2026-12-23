@@ -36,6 +36,6 @@ jobs:
         run: |
           forge build
           forge test
-      - name: Build the live v2 source
+      - name: Build the retired v2 source
         working-directory: contracts/v2-live
         run: forge build

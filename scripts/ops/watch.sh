@@ -3,7 +3,8 @@
 # Alerts go to the journal (priority err), ~/.sealcove/alerts.log and every channel configured in
 # ~/.sealcove/alert.env (Telegram and/or a JSON webhook, see lib-alert.sh). A problem set is sent at most once an hour,
 # and a "back to normal" message follows when it clears.
-# env: MIN_RELAYER_ETH (default 0.0010), API_URL (default http://127.0.0.1:8793), RPC_URL, MAX_OFFSITE_MIN (default 200)
+# env: MIN_RELAYER_ETH (default 0.0010), API_URL (default http://127.0.0.1:8793), RPC_URL, MAX_OFFSITE_MIN (default 200),
+#      MAX_WEBHOOK_LAG_MIN (default 15), MAX_OFFSITE_VERIFY_MIN (default 2160: the daily restore drill must have succeeded)
 set -uo pipefail
 . "$(dirname "$0")/lib-alert.sh"
 API_URL="${API_URL:-http://127.0.0.1:8793}"
@@ -35,6 +36,25 @@ if [ -n "$cfg" ]; then
   fi
 fi
 
+# webhook delivery: a due event that has waited this long means the webhook pass has stopped (it runs every few seconds)
+if [ -n "$cfg" ]; then
+  lag="$(curl -fsS --max-time 15 "$API_URL/api/metrics" 2>/dev/null | jq -r '.webhooks.oldestDueSeconds // empty' 2>/dev/null || true)"
+  lag="${lag%.*}"
+  if [ -n "$lag" ] && [ "$lag" -gt $(( ${MAX_WEBHOOK_LAG_MIN:-15} * 60 )) ] 2>/dev/null; then
+    problems+=("webhook queue is stuck: the oldest due event has waited $((lag / 60)) minutes (journalctl -u sealcove-api; the webhook pass may have stopped)")
+  fi
+fi
+
+# off-box restore drill (sealcove-offsite-verify.timer, daily): a drill that stopped succeeding means the copies are unproven
+if [ -f "$HOME/.sealcove/offsite.env" ]; then
+  drill="$HOME/.sealcove/.offsite-verified"; drill_max="${MAX_OFFSITE_VERIFY_MIN:-2160}"
+  if [ -f "$drill" ]; then
+    [ -n "$(find "$drill" -mmin "-$drill_max" 2>/dev/null)" ] || problems+=("no successful off-box restore drill in the last $((drill_max / 60)) hours (journalctl -u sealcove-offsite-verify)")
+  elif [ -n "$(find "$HOME/.sealcove/offsite.env" -mmin "+$drill_max" 2>/dev/null)" ]; then
+    problems+=("the off-box restore drill has never succeeded (journalctl -u sealcove-offsite-verify)") # offsite.env is older than the grace period
+  fi
+fi
+
 # --- extra checks: arbiter keys, backups, disk, sibling units ---
 if [ -n "$cfg" ] && [ "$(jq -r '.arbiterKeyPq // empty' <<<"$cfg")" = "" ]; then
   problems+=("arbiter has not registered sealing keys: disputes are unavailable (sign in as the arbiter wallet and register keys in the app)")
@@ -49,7 +69,7 @@ used="$(df --output=pcent / | tail -1 | tr -dc 0-9)"
 if [ -f "$HOME/.sealcove/offsite.env" ] && [ -z "$(find "$HOME/.sealcove/.offsite-ok" -mmin "-${MAX_OFFSITE_MIN:-200}" 2>/dev/null)" ]; then
   problems+=("no verified off-box backup in the last ${MAX_OFFSITE_MIN:-200} minutes (journalctl -u sealcove-offsite)")
 fi
-for u in sealcove-api sealcove-backup sealcove-offsite sealcove-xyz; do
+for u in sealcove-api sealcove-backup sealcove-offsite sealcove-xyz-b; do
   [ "$(systemctl is-failed "$u" 2>/dev/null || true)" != "failed" ] || problems+=("systemd unit $u is in failed state")
 done
 

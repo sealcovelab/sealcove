@@ -115,7 +115,7 @@
 
   /* ── later additions ──────────────────────── */
   --aqua-line: #fff3;
-  --field: url(/assets/tidal-field.webp?v=20261216-1116);
+  --field: url(/assets/tidal-field.webp?v=20261223-0958);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -123,7 +123,7 @@
 }
 
 /* The art variables the app reads; the body scope keeps them from being shadowed by :root. */
-body{--headland:url(/assets/tidal-field.webp?v=20261216-1116);--chart-art:url(/assets/passage.svg?v=20261216-1116)}
+body{--headland:url(/assets/tidal-field.webp?v=20261223-0958);--chart-art:url(/assets/passage.svg?v=20261223-0958)}
 body .btn,body .copy,body .doc-actions button{font:570 14px/1.3 var(--font-ui);letter-spacing:-.01em;border-radius:9px;box-shadow:none}
 body .btn.btn-primary{position:relative;clip-path:none;box-shadow:none}
 body .btn.btn-primary:hover{filter:brightness(1.07);box-shadow:none}
@@ -135,3 +135,14 @@ body .brand{font-weight:670;letter-spacing:-.06em}
 body .brand img{image-rendering:pixelated;object-fit:contain;border-radius:0;box-shadow:none;background:transparent}
 body .btn,body button,body a{-webkit-tap-highlight-color:transparent}
 ::selection{background:#ddd;color:#111}
+
+/* ── blue accent: UI only; seal logo, mascot and artwork stay neutral grey ─ */
+:root{
+  --aqua:#37b6ea;--aqua-2:#86dcf8;--aqua-3:#1f86b4;--aqua-ink:#04131c;
+  --aqua-glow:rgba(55,182,234,.28);--aqua-soft:#37b6ea1f;--aqua-line:#37b6ea55;
+  --ring:0 0 0 3px #37b6ea;--harbor-2:#1f5f80;
+  --btn-grad:linear-gradient(135deg,#5cc8f2,#2f9fd8);
+  --btn-glow:0 10px 30px -12px rgba(55,182,234,.6);
+  --ok:#5fd6a8;
+}
+::selection{background:#37b6ea;color:#04131c}

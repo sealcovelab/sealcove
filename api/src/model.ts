@@ -37,6 +37,8 @@ export interface Deps {
   assertRoom: () => void;
   /** Runs best-effort work (reputation feedback) after the response is on its way; never blocks or fails a request. */
   spawn: (work: () => Promise<void>) => void;
+  /** Key that seals the webhook signing secrets in the database (see secretbox.ts). */
+  webhookKey: Uint8Array;
 }
 
 export const MAX_BOX_CHARS = 800 * 1024;

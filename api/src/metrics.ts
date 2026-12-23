@@ -25,7 +25,23 @@ export interface Metrics {
   teamTest: { tasks: Record<"posted" | (typeof TASK_STATES)[number], number>; paidUsdg: string };
   /** True once the arbiter wallet has registered its sealing keys: without them no dispute can be opened. */
   arbiterKeyRegistered: boolean;
+  /** Webhook delivery queue: counts only, never an address or a URL. */
+  webhooks: {
+    active: number;
+    switchedOff: number;
+    /** Events waiting to be delivered (including those backing off before a retry). */
+    pending: number;
+    /** Pending events that were due more than OVERDUE_SECONDS ago: the delivery pass is not keeping up. */
+    overdue: number;
+    /** How long the longest-waiting due event has waited, in seconds; null when nothing is due. */
+    oldestDueSeconds: number | null;
+    /** Events given up on in the last 24 hours. */
+    failedLast24h: number;
+  };
 }
+
+/** A due event older than this is a sign the webhook pass has stopped (a healthy one runs every few seconds). */
+const OVERDUE_SECONDS = 120;
 
 const usdg = (atomic: number | null): string => formatUsdg(BigInt(atomic ?? 0));
 
@@ -117,8 +133,22 @@ export function computeMetrics(d: Deps): Metrics {
       `SELECT SUM(m.paid_atomic) AS paid FROM milestones m JOIN tasks t ON t.id = m.task_id WHERE m.status IN ('released','split') AND ${only}`,
     )
     .get()!;
+  const now = d.now();
+  const webhooks = d.db
+    .query<Metrics["webhooks"], [number, number, number]>(
+      `SELECT (SELECT COUNT(*) FROM webhooks WHERE active = 1) AS active,
+              (SELECT COUNT(*) FROM webhooks WHERE active = 0) AS switchedOff,
+              (SELECT COUNT(*) FROM notify_events e JOIN webhooks w ON w.address = e.address AND w.active = 1
+                 WHERE e.delivered_at IS NULL AND e.failed_at IS NULL) AS pending,
+              (SELECT COUNT(*) FROM notify_events e JOIN webhooks w ON w.address = e.address AND w.active = 1
+                 WHERE e.delivered_at IS NULL AND e.failed_at IS NULL AND e.next_at <= ?1 - ?3) AS overdue,
+              (SELECT ?1 - MIN(e.next_at) FROM notify_events e JOIN webhooks w ON w.address = e.address AND w.active = 1
+                 WHERE e.delivered_at IS NULL AND e.failed_at IS NULL AND e.next_at <= ?1) AS oldestDueSeconds,
+              (SELECT COUNT(*) FROM notify_events WHERE failed_at >= ?2) AS failedLast24h`,
+    )
+    .get(now, now - 86400, OVERDUE_SECONDS)!;
   return {
-    generatedAt: d.now(),
+    generatedAt: now,
     tasks,
     milestones,
     money: { lockedUsdg: usdg(sums.locked), paidUsdg: usdg(sums.paid), refundedUsdg: usdg(sums.refunded) },
@@ -129,6 +159,7 @@ export function computeMetrics(d: Deps): Metrics {
     people,
     teamTest: { tasks: teamTasks, paidUsdg: usdg(teamPaid.paid) },
     arbiterKeyRegistered: arbiterKeys(d) !== null,
+    webhooks,
   };
 }
 
@@ -190,6 +221,16 @@ export function prometheus(m: Metrics, live: { sweeperLastRun: number }): string
   gauge("sealcove_arbiter_key_registered", "1 when the arbiter has registered its sealing keys (disputes can be opened), else 0.", [
     [{}, m.arbiterKeyRegistered ? 1 : 0],
   ]);
+  gauge("sealcove_webhooks", "Registered webhooks by state.", [
+    [{ state: "active" }, m.webhooks.active],
+    [{ state: "switched_off" }, m.webhooks.switchedOff],
+  ]);
+  gauge("sealcove_webhook_events", "Webhook events waiting (pending), waiting past their due time (overdue) and given up on in the last 24 hours (failed_last_day).", [
+    [{ state: "pending" }, m.webhooks.pending],
+    [{ state: "overdue" }, m.webhooks.overdue],
+    [{ state: "failed_last_day" }, m.webhooks.failedLast24h],
+  ]);
+  gauge("sealcove_webhook_oldest_due_seconds", "Seconds the longest-waiting due webhook event has waited; absent when nothing is due.", [[{}, m.webhooks.oldestDueSeconds]]);
   gauge("sealcove_sweeper_last_run_timestamp_seconds", "Unix time the background chain sweep last completed; 0 before the first run.", [
     [{}, live.sweeperLastRun],
   ]);

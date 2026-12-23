@@ -23,6 +23,7 @@ import { finishedView } from "./views/finished.ts";
 import { reputationAgentView, reputationView } from "./views/reputation.ts";
 import { proofView } from "./views/proof.ts";
 import { voteView } from "./views/vote.ts";
+import { webhookView } from "./views/webhook.ts";
 import { refreshHolder, tokenOn } from "./holder.ts";
 
 const ROUTES: Route[] = [
@@ -40,6 +41,7 @@ const ROUTES: Route[] = [
   { re: /^\/stats$/, view: statsView, nav: "stats", title: "Stats" },
   { re: /^\/arbiter$/, view: arbiterView, nav: "arbiter", title: "Arbiter" },
   { re: /^\/vote$/, view: voteView, nav: "vote", title: "Weekly vote" },
+  { re: /^\/webhook$/, view: webhookView, nav: "webhook", title: "Webhook" },
   { re: /^\/proof\/([0-9a-fA-F]{16})$/, view: proofView, nav: "", title: "Public proof" },
 ];
 
@@ -89,7 +91,7 @@ export async function boot(): Promise<void> {
         h(
           "a.brand",
           { href: "/", "aria-label": "SeaLCove home" },
-          h("img", { src: "/assets/logo.svg?v=20261216-1116", alt: "", width: 32, height: 32, onerror: (e: Event) => ((e.target as HTMLElement).hidden = true) }),
+          h("img", { src: "/assets/logo.svg?v=20261223-0958", alt: "", width: 32, height: 32, onerror: (e: Event) => ((e.target as HTMLElement).hidden = true) }),
           h("span.wordmark", "SeaLCove"),
         ),
         h("nav.nav", { "aria-label": "Main" },

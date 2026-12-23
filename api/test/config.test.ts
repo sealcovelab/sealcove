@@ -46,6 +46,9 @@ describe("environment", () => {
     expect(s.config.publicUrl).toBe("http://127.0.0.1:8787");
     expect(settingsFromEnv({ ...base, PORT: "9000", PUBLIC_URL: "https://sealcove.example//" }).config.publicUrl).toBe("https://sealcove.example");
     expect(s.syncIntervalSeconds).toBe(60);
+    expect(s.notifyIntervalSeconds).toBe(5);
+    expect(settingsFromEnv({ ...base, NOTIFY_INTERVAL_SECONDS: "0" }).notifyIntervalSeconds).toBe(0);
+    expect(() => settingsFromEnv({ ...base, NOTIFY_INTERVAL_SECONDS: "1.5" })).toThrow(/NOTIFY_INTERVAL_SECONDS/);
     expect(() => settingsFromEnv({ ...base, SYNC_INTERVAL_SECONDS: "-1" })).toThrow(/SYNC_INTERVAL_SECONDS/);
   });
 

@@ -14,7 +14,7 @@ flowchart LR
   end
   CF[Cloudflare tunnel<br/>sealcove.xyz]
   API[api/ Bun + SQLite<br/>127.0.0.1:8793<br/>also serves site/ + app/dist]
-  CHAIN[(Robinhood Chain 4663<br/>SealCoveEscrow + USDG<br/>live: v2, branch: v2.1)]
+  CHAIN[(Robinhood Chain 4663<br/>SealCoveEscrow + USDG<br/>live: v2.1)]
   REG[(ERC-8004 registries)]
   APP -->|HTTPS| CF --> API
   SDK -->|HTTPS| CF
@@ -32,12 +32,12 @@ flowchart LR
 
 ```
 sealcove/
-├─ contracts/        Solidity (Foundry). SealCoveEscrow.sol (v2.1 on this branch; v2 is live, its source is in `contracts/v2-live/`), MockUSDG.sol (dev only), tests, deploy script, abi/ export
+├─ contracts/        Solidity (Foundry). SealCoveEscrow.sol (v2.1, live; v2 is retired, its source is in `contracts/v2-live/`), MockUSDG.sol (dev only), tests, deploy script, abi/ export
 ├─ packages/
 │  ├─ core/          @sealcove/core  — shared protocol code. Sealing (v1 + v2 X-Wing), brief + commitment, escrow ABI + EIP-712 builders,
 │  │                 x402 offer checks, ERC-8004 helpers, shared types. The only place protocol rules are implemented.
 │  ├─ sdk/           @sealcove/sdk   — SealCoveClient for agents and scripts
-│  └─ mcp/           @sealcove/mcp   — stdio MCP server (23 tools; money-moving tools need a second confirming call)
+│  └─ mcp/           @sealcove/mcp   — stdio MCP server (29 tools; money-moving tools need a second confirming call)
 ├─ api/              @sealcove/api   — HTTP server (Bun + bun:sqlite). Routes: src/app.ts · config: config.ts · schema + triggers: db.ts
 │                    tasks.ts (lifecycle, lock relay) · disputes.ts (dispute/respond/resolve/claim/expire) · sync.ts (chain → DB)
 │                    chain.ts (viem clients, relays, RPC fallback) · token.ts / vote.ts (optional holder utility) · reputation.ts (ERC-8004) · proof.ts / metrics.ts / finished.ts (public) · reputation-read.ts (live ERC-8004 reads) · limits.ts (rate limits, quotas)
@@ -45,7 +45,7 @@ sealcove/
 ├─ app/              @sealcove/app   — web app SPA (vanilla TS, no framework). src/app.ts shell · views/ one file per page · flows.ts signing flows
 │                    nav.ts (the one sidebar/Go-to model: Requester · Worker · Trust · Resources) · home.ts Dashboard (public paid-on-proof stats, open work, recent payouts; signed in also needs-action, money, my tasks/work) · finished.ts · reputation.ts · arbiter.ts (public arbiter page + operator console) · post.ts (incl. import-a-draft) · pins.ts trust-on-first-use pin of escrow/USDG/arbiter/verifier
 │                    evidence.ts / home-model.ts pure logic with unit tests (app/test) · wallet.ts · api.ts · styles.css
-├─ site/             Static landing + docs (plain HTML/CSS/JS). index.html, stats.html, 404.html, docs/*.html, assets/. On branch `escrow-v2.1` it describes v2.1; the live site only changes when that branch is merged at cutover
+├─ site/             Static landing + docs (plain HTML/CSS/JS). index.html, stats.html, 404.html, docs/*.html, assets/. It describes v2.1, the live escrow
 ├─ docs/             protocol.md (spec) · ARCHITECTURE.md · OPERATIONS.md · UPGRADE-v2.1.md
 ├─ deploy/           systemd units: sealcove-api, sealcove-backup(+timer), sealcove-watch(+timer)
 └─ scripts/
@@ -62,9 +62,9 @@ Dependency direction (never reversed): `core` ← `sdk`, `mcp`, `api`, `app`. No
 | Source of truth for code | `/root/sealcove` (git, branch `main`); working tree, free to edit |
 | What visitors get | `/root/sealcove-release` (frozen git worktree). Updated only by `scripts/ops/release.sh [rev]` |
 | API service | `sealcove-api.service` → `bun api/src/main.ts` in the release tree, `127.0.0.1:8793`, env `~/.sealcove/prod-v2.env`; sandboxed (sees only the release tree, bun and `~/.sealcove`); health at `/healthz` |
-| Public hostname | `sealcove-xyz.service` (cloudflared named tunnel, `~/.cloudflared/sealcove-xyz.yml`) → `127.0.0.1:8793`; hosts `sealcove.xyz`, `www.sealcove.xyz` |
+| Public hostname | `sealcove-xyz-b.service` (cloudflared named tunnel, `~/.cloudflared/sealcove-xyz-b.yml`) → `127.0.0.1:8793`; hosts `sealcove.xyz`, `www.sealcove.xyz` |
 | Database | `~/.sealcove/sealcove-v2.db`; hourly gzip backups in `~/.sealcove/db-backups/` (96 kept) |
-| Keys (chmod 600) | `~/.sealcove/deployer.key` (= relayer), `~/.sealcove/verifier.key`; owner and arbiter are a wallet the operator holds and are **not** on the server |
+| Keys (chmod 600) | `~/.sealcove/deployer.key` (= relayer), `~/.sealcove/verifier.key`, `~/.sealcove/webhook.key` (seals webhook secrets in the database); owner and arbiter are a wallet the operator holds and are **not** on the server |
 | Alarms | `sealcove-watch.timer` every 5 min → `~/.sealcove/alerts.log` + journal (+ Telegram and/or webhook from `~/.sealcove/alert.env`); `sealcove-offsite.timer` hourly encrypted copy to an S3-compatible bucket |
 | v1 history | `~/.sealcove/archive-v1/` (old database, backups, env). The v1 escrow `0x3A1d…01D0` is retired and empty |
 
@@ -72,11 +72,11 @@ Dependency direction (never reversed): `core` ← `sdk`, `mcp`, `api`, `app`. No
 
 | | Address |
 |---|---|
-| Escrow the API and the site point at (`scripts/ops/cutover-site.sh` swaps this row) <!-- cutover:current --> | `0x54B0707dFe33F398874190Cd4A69E159b714BEA1` (block 138421107). Today this is **v2**, domain version `"2"`; after the v2.1 cutover it is the new v2.1 escrow, domain version `"2.1"` |
+| Escrow the API and the site point at (`scripts/ops/cutover-site.sh` swaps this row) <!-- cutover:current --> | `0x54B0707dFe33F398874190Cd4A69E159b714BEA1` (block 138421107). This is **v2.1** (cutover from v2 done on 2026-12-15), domain version `"2.1"` |
 | SealCoveEscrow v2.1 | live at `0x54B0707dFe33F398874190Cd4A69E159b714BEA1` (block 138421107, tag `escrow-v2.1-live`), **unaudited**; replaced v2, see [`UPGRADE-v2.1.md`](UPGRADE-v2.1.md) |
 | USDG (Global Dollar, 6 decimals) | `0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168` |
 | Owner and arbiter (v2, same wallet, owner immutable) | `0xA6C3B189987529Ca52272a4C1a76aF19319E3022` |
-| Owner (v2.1) | a dedicated hardware or cold wallet the operator controls: not the arbiter, not a server key, not required to be a multisig (a multisig is an optional later step via two-step `transferOwnership`); address supplied at deploy time (`ESCROW_OWNER`) |
+| Owner (v2.1) | a dedicated hardware or cold wallet the operator controls: not the arbiter, not a server key, not required to be a multisig (a multisig is an optional later step via two-step `transferOwnership`); address supplied at deploy time (`ESCROW_OWNER`), readable on chain with `owner()` on the v2.1 escrow |
 | Verifier (server key) | `0x7902Db0E94C2DD1E495acD1CCA96D9512F35b4C0` |
 | Relayer (server key, pays gas) | `0x1f078Fa9A9F6985919cF93847d783926A72e3Aba` |
 | ERC-8004 Identity / Reputation | `0x8004A169FB4a3325136EB29fA0ceB6D2e539a432` / `0x8004BAa17C55a88189AE136b182e5fdA19dE9b63` |
