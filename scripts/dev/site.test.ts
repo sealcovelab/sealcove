@@ -77,6 +77,26 @@ describe("links", () => {
   });
 });
 
+describe("markup", () => {
+  test("every list and list item opened on a page is closed", () => {
+    const count = (html: string, re: RegExp) => [...html.matchAll(re)].length;
+    const unbalanced: string[] = [];
+    for (const page of pages) {
+      const html = read(page);
+      for (const [tag, open, close] of [
+        ["ul", /<ul[\s>]/g, /<\/ul>/g],
+        ["ol", /<ol[\s>]/g, /<\/ol>/g],
+        ["li", /<li[\s>]/g, /<\/li>/g],
+      ] as const) {
+        const o = count(html, open);
+        const c = count(html, close);
+        if (o !== c) unbalanced.push(`${page}: <${tag}> opened ${o}, closed ${c}`);
+      }
+    }
+    expect(unbalanced).toEqual([]);
+  });
+});
+
 describe("docs navigation", () => {
   const docsPages = pages.filter((p) => p.startsWith("docs/"));
   const nav = (html: string, label: string) => new RegExp(`<nav class="docs-side" aria-label="${label}">(.*?)</nav>`, "s").exec(html)![1]!;

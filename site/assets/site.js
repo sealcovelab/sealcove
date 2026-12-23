@@ -1,7 +1,7 @@
 // SeaLCove site: mobile nav, header state, scroll reveal, docs TOC spy, copy buttons.
 //
-// CACHE BUSTING: every page loads its assets as `/assets/<file>?v=20261223-1143` and the docs search fetches
-// `/assets/topics.json?v=20261223-1143` (and the stylesheets use the same token in their url()s). The static layer caches
+// CACHE BUSTING: every page loads its assets as `/assets/<file>?v=20261223-1226` and the docs search fetches
+// `/assets/topics.json?v=20261223-1226` (and the stylesheets use the same token in their url()s). The static layer caches
 // /assets/ and a CDN in front of it may keep a file well after a release, so when ANY file under site/assets changes you
 // MUST bump that one token everywhere:
 //   grep -rl '2026-12-14b' site app/index.html app/src | xargs sed -i 's/2026-12-14b/<new token>/g'
@@ -9,7 +9,7 @@
 // Loaded deferred in <head> so the `js` class is set before first paint (reveal styles depend on it).
 // Totals and payouts from the retired v2 escrow: a static snapshot (/assets/v2-history.json) whose every payout has a
 // transaction on chain. withV2 adds it to the live v2.1 figures from /api/stats; without the file nothing changes.
-const v2History = fetch('/assets/v2-history.json?v=20261223-1143', { credentials: 'omit' }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+const v2History = fetch('/assets/v2-history.json?v=20261223-1226', { credentials: 'omit' }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
 const withV2 = async (stats) => {
   const h = await v2History;
   if (!stats || !h || !Array.isArray(h.payouts) || !Number.isSafeInteger(h.tasksPaid) || !Number.isSafeInteger(h.paidAtomic)) return stats;
@@ -291,7 +291,7 @@ if (docs) {
     if (!entries) {
       results.textContent = 'Loading topics…';
       try {
-        const response = await fetch('/assets/topics.json?v=20261223-1143');
+        const response = await fetch('/assets/topics.json?v=20261223-1226');
         if (!response.ok) throw Error();
         entries = await response.json();
       } catch { results.textContent = 'Search unavailable. Close and reopen to retry.'; return; }
