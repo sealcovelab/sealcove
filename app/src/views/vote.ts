@@ -84,7 +84,7 @@ export const voteView: View = (_p, ctx) => {
       h("h2.group-title", "Past weeks ", h("span.count", String(s.results.length))),
       s.results.length
         ? h("div.vote-results", s.results.map(resultPanel))
-        : h("div.panel.section", h("p.muted", "No week has closed with votes yet. The first result appears the first time anyone opens this page after a week ends.")),
+        : h("div.panel.section", h("p.muted", "No week has closed with votes yet. The first result appears shortly after Monday 00:00 UTC.")),
     ].filter((el): el is HTMLElement => el !== null);
   };
 

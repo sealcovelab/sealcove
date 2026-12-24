@@ -387,7 +387,7 @@ describe("utility II: the weekly vote", () => {
     const light = await wallet(1_000_000);
     const dumper = await wallet(5_000_000);
     const week = weekOf(now);
-    const [x, y] = [BALLOT[2]!.id, BALLOT[3]!.id];
+    const [x, y] = [BALLOT[1]!.id, BALLOT[3]!.id];
     for (const [w, choice] of [[heavy, x], [light, y], [dumper, y]] as const) {
       expect((await call("POST", "/api/vote", { as: w, body: { choice } })).status).toBe(200);
     }
@@ -401,11 +401,12 @@ describe("utility II: the weekly vote", () => {
     expect(closed.week).toEqual(week);
     expect(closed.closedAt).toBe(week.end);
     const byChoice = Object.fromEntries(closed.tally.map((t: any) => [t.choice, t]));
-    expect(byChoice[x]).toMatchObject({ voters: 1, weight: "3000000", title: BALLOT[2]!.title });
+    // The previous test left one 2,000,000 holder on x and one on the first entry.
+    expect(byChoice[x]).toMatchObject({ voters: 2, weight: "5000000", title: BALLOT[1]!.title });
     expect(byChoice[y]).toMatchObject({ voters: 2, weight: "1000000" });
     // Weight order, heaviest first; ballot entries nobody picked are listed with zero.
     expect(closed.tally[0].choice).toBe(x);
-    expect(byChoice[BALLOT[4]!.id]).toMatchObject({ voters: 0, weight: "0" });
+    expect(byChoice[BALLOT[2]!.id]).toMatchObject({ voters: 0, weight: "0" });
     expect(closed.voters).toBe(5); // the two holders of the previous test, plus these three
     expect(closed.totalWeight).toBe("8000000"); // 2 + 2 + 3 + 1 + 0 million
     expect(db.query("SELECT COUNT(*) AS n FROM vote_results WHERE week = ?").get(week.start)).toEqual({ n: 1 });
@@ -429,12 +430,29 @@ describe("utility II: the weekly vote", () => {
     expect((await call("POST", "/api/vote", { as: light, body: { choice: x } })).status).toBe(200);
   });
 
+  test("the server timer freezes a finished week with no request, and leaves a running week open", async () => {
+    now = weekOf(now).end + DAY;
+    const v = await wallet(2_000_000);
+    const week = weekOf(now);
+    const stored = () => db.query("SELECT closed_at FROM vote_results WHERE week = ?").get(week.start);
+    expect((await call("POST", "/api/vote", { as: v, body: { choice: BALLOT[1]!.id } })).status).toBe(200);
+    now = week.end - 1;
+    await on.closeVotes();
+    expect(stored()).toBeNull();
+    now = week.end;
+    await on.closeVotes();
+    expect(stored()).toEqual({ closed_at: week.end });
+    // Tokens bought after the boundary do not add weight, although nobody had opened the page yet.
+    chain.setTokens(TOKEN, v.account.address, 40_000_000);
+    expect((await call("GET", "/api/vote")).json.results[0]).toMatchObject({ week, voters: 1, totalWeight: "2000000" });
+  });
+
   test("a week whose balances cannot be read stays open and is frozen on a later request", async () => {
     // Start a clean week so this test owns every vote of the previous one.
     now = weekOf(now).end + DAY;
     const v = await wallet(2_000_000);
     const week = weekOf(now);
-    expect((await call("POST", "/api/vote", { as: v, body: { choice: BALLOT[4]!.id } })).status).toBe(200);
+    expect((await call("POST", "/api/vote", { as: v, body: { choice: BALLOT[3]!.id } })).status).toBe(200);
     now = week.end + 1;
     chain.failTokenReads = 1000;
     const down = (await call("GET", "/api/vote")).json;
@@ -444,7 +462,7 @@ describe("utility II: the weekly vote", () => {
     now += 31;
     const back = (await call("GET", "/api/vote")).json;
     const frozen = back.results.find((r: any) => r.week.start === week.start);
-    expect(frozen.tally[0]).toMatchObject({ choice: BALLOT[4]!.id, voters: 1, weight: "2000000" });
+    expect(frozen.tally[0]).toMatchObject({ choice: BALLOT[3]!.id, voters: 1, weight: "2000000" });
   });
 
   test("a week without votes leaves no result", async () => {

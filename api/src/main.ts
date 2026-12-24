@@ -11,6 +11,8 @@ export { createApp } from "./app.ts";
 
 /** In-flight requests (a lock or release waits for a mined receipt) get this long to finish at shutdown. */
 const DRAIN_MS = 10_000;
+/** How often finished vote weeks are looked for: the longest the balance snapshot trails Monday 00:00 UTC. */
+const VOTE_CLOSE_INTERVAL_MS = 10_000;
 
 if (import.meta.main) {
   const s = settingsFromEnv();
@@ -56,6 +58,7 @@ if (import.meta.main) {
   let timer: ReturnType<typeof setInterval> | undefined;
   let notifyTimer: ReturnType<typeof setInterval> | undefined;
   let watchTimer: ReturnType<typeof setInterval> | undefined;
+  let voteTimer: ReturnType<typeof setInterval> | undefined;
   let stopping = false;
   const stop = async () => {
     if (stopping) return;
@@ -63,6 +66,7 @@ if (import.meta.main) {
     clearInterval(timer);
     clearInterval(notifyTimer);
     clearInterval(watchTimer);
+    clearInterval(voteTimer);
     // Stop accepting, then let relays in flight finish before the database goes away.
     void server.stop();
     const clean = await app.drain(DRAIN_MS);
@@ -86,6 +90,12 @@ if (import.meta.main) {
   // A TOKEN_ADDRESS that is not an ERC-20 would silently make everyone a non-holder: say so at boot (not fatal: the RPC may be flapping).
   if (s.config.token) {
     chain.tokenDecimals(s.config.token.address).catch((err) => console.error(`[api] TOKEN_ADDRESS ${s.config.token!.address} is not readable as an ERC-20: ${err instanceof Error ? err.message : String(err)}`));
+  }
+
+  if (s.config.token) {
+    voteTimer = setInterval(() => {
+      if (!stopping) app.closeVotes().catch((err) => console.error("[api] closing the weekly vote failed", err));
+    }, VOTE_CLOSE_INTERVAL_MS);
   }
 
   // Webhooks do not wait for the chain sweep: events the API itself wrote go out within a few seconds.

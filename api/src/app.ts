@@ -76,6 +76,11 @@ export interface App {
    */
   notify(): Promise<void>;
   /**
+   * Freezes the weekly vote of every finished week. Cheap enough to run every few seconds, so balances are read right
+   * after Monday 00:00 UTC, not when somebody next opens the page. Does nothing without a configured token.
+   */
+  closeVotes(): Promise<void>;
+  /**
    * Syncs one task with the chain exactly like a sweeper visit (no minimum interval, a milestone another action is
    * working on is left to that action); rejects when the chain cannot be read. The escrow log watcher calls it for
    * the tasks whose agreements just emitted an event; shutdown waits for it like for a request.
@@ -300,8 +305,8 @@ export function createApp(o: AppOptions): App {
     signedIn,
   );
   // The weekly vote exists only while a token is configured; without one these paths are as unknown as any other.
-  if (d.config.token) {
-    const voting = createVoting(d);
+  const voting = d.config.token ? createVoting(d) : null;
+  if (voting) {
     on("GET", "/api/vote", async (c) => json(await voting.status(c.me)));
     on("POST", "/api/vote", async (c) => json(await voting.cast(c.me, await body(c))), signedIn);
   }
@@ -467,6 +472,14 @@ export function createApp(o: AppOptions): App {
       sweeperLastRun = d.now();
     },
     notify,
+    async closeVotes() {
+      inflight++;
+      try {
+        await voting?.closeDueWeeks();
+      } finally {
+        inflight--;
+      }
+    },
     async syncTask(id) {
       inflight++;
       try {

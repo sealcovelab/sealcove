@@ -10,7 +10,6 @@ import { need, type Deps } from "./model.ts";
 export const BALLOT: readonly VoteOption[] = [
   { id: "translation-localization", title: "Translation & localization", text: "Task template for translating and localizing text, docs and UI strings with glossary and tone checks." },
   { id: "design-brand", title: "Design & brand", text: "Task template for logos, banners and brand assets, delivered as files with a reviewable spec." },
-  { id: "security-review", title: "Security review", text: "Task template for a scoped code or contract review with a findings report and severity ratings." },
   { id: "ops-monitoring", title: "Ops & monitoring", text: "Task template for setting up uptime checks, alerts and runbooks for a service." },
   { id: "data-labeling", title: "Data labeling", text: "Task template for labeling or cleaning a dataset against a written guideline, spot-checked on delivery." },
 ];
@@ -39,6 +38,8 @@ interface TallyRow {
 export interface Voting {
   status(me: Address | null): Promise<VoteStatus>;
   cast(me: Address | null, body: Record<string, unknown>): Promise<{ week: VoteWeek; yourVote: string }>;
+  /** Freezes the tally of every finished week. The server calls it on a timer, so a week closes at its boundary. */
+  closeDueWeeks(): Promise<void>;
 }
 
 export function createVoting(d: Deps): Voting {
@@ -113,6 +114,8 @@ export function createVoting(d: Deps): Voting {
   }
 
   return {
+    closeDueWeeks,
+
     async status(me) {
       await closeDueWeeks();
       const week = weekOf(d.now());
