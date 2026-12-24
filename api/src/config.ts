@@ -1,6 +1,7 @@
 import { getAddress, isAddress, isAddressEqual, type Address } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { CHAIN_ID, DEFAULT_RPC_URL, ERC8004, EXPLORER_URL, type Hex, type TokenInfo, USDG, isHex } from "@sealcove/core";
+import type { DrafterConfig } from "./drafter.ts";
 import { type Limits, limitsFromEnv } from "./limits.ts";
 
 /** The holder-utility token: `TokenInfo` is what `/api/config` publishes, the cache lifetime stays on the server. */
@@ -41,6 +42,8 @@ export interface ServerConfig {
   teamTestWallets: Address[];
   /** Holder utility (first look at open tasks, the weekly vote, higher per-wallet limits). Null without `TOKEN_ADDRESS`: the whole feature is off. */
   token: TokenConfig | null;
+  /** The Task Drafter's model; null or absent (no `DRAFT_LLM_API_KEY`) turns `POST /api/draft` off. */
+  drafter?: DrafterConfig | null;
   limits: Limits;
   siteDir: string;
   appDir: string;
@@ -234,6 +237,13 @@ export function settingsFromEnv(env: Record<string, string | undefined> = proces
       canonicalHost: hostList(env.CANONICAL_HOST, "CANONICAL_HOST")[0] ?? null,
       teamTestWallets: walletList(env.TEAM_TEST_WALLETS, "TEAM_TEST_WALLETS"),
       token: tokenFromEnv(env),
+      drafter: env.DRAFT_LLM_API_KEY?.trim()
+        ? {
+            apiKey: env.DRAFT_LLM_API_KEY.trim(),
+            baseUrl: (env.DRAFT_LLM_BASE_URL?.trim() || "https://api.deepseek.com").replace(/\/+$/, ""),
+            model: env.DRAFT_LLM_MODEL?.trim() || "deepseek-flash",
+          }
+        : null,
       limits: limitsFromEnv(env),
       siteDir: env.SITE_DIR || "site",
       appDir: env.APP_DIR || "app",

@@ -45,7 +45,7 @@ if grep -qE '^(app/|packages/core/|package.json|bun.lock)' <<<"$CHANGED" || [ ! 
   echo "app rebuilt"
 fi
 # static site files are read from disk per request; only API/core/package changes need a restart
-if grep -qE '^(api/|packages/|package.json|bun.lock)' <<<"$CHANGED"; then
+if grep -qE '^(api/|packages/|package.json|bun.lock|app/src/draft-import\.ts)' <<<"$CHANGED"; then
   RESTARTED=1
   systemctl restart sealcove-api
   wait_healthy || { echo "API did not become healthy after restart" >&2; false; }

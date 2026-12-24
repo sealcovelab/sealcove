@@ -90,9 +90,9 @@ Dependency direction (never reversed): `core` ← `sdk`, `mcp`, `api`, `app`. No
 5. **Settle**: requester `Release` (bound to the on-chain receipt, with `validBefore`), or no action → anyone `claim`s after the window, or `Dispute` → arbiter `Resolve` (any split) strictly before 14 days, or `expireDispute` from 14 days (v2.1: splits the amount 50/50, floor to the payee, emits `DisputeExpired` then `Resolved`; the two no longer race. v2 refunded the payer in full). A never-delivered milestone is refundable after the deadline.
 6. **After**: the relayer writes ERC-8004 feedback (best effort); `GET /api/proof/:id` shows the public facts; `GET /metrics` exposes aggregates.
 
-## 6. Holder utility (optional, off until a token exists)
+## 6. Holder utility (optional, off without a token)
 
-`TOKEN_ADDRESS` unset (today): none of this exists. Set, the API reads holder status with `balanceOf` through the same RPC client (`api/src/token.ts`, cached per wallet, any read failure means non-holder) and three perks follow: a first look at new open tasks (`tasks.ts`: list, detail, request), a weekly non-binding vote (`vote.ts`, tables `votes`/`vote_results`, tally frozen on the first request after the Monday boundary) and higher per-wallet rate limits (`limits.ts`). Money, the 50 USDG cap and dispute rules are untouched. Spec: [`protocol.md`](protocol.md) "Holder utility".
+`TOKEN_ADDRESS` unset: none of this exists. Set (as on sealcove.xyz since 2026-12-24, with `FIRST_LOOK_MINUTES=0`), the API reads holder status with `balanceOf` through the same RPC client (`api/src/token.ts`, cached per wallet, any read failure means non-holder) and three perks follow: a first look at new open tasks (`tasks.ts`: list, detail, request), a weekly non-binding vote (`vote.ts`, tables `votes`/`vote_results`, tally frozen on the first request after the Monday boundary) and higher per-wallet rate limits (`limits.ts`). Holders also get the higher daily Task Drafter quota (`drafter.ts`). Money, the 50 USDG cap and dispute rules are untouched. Spec: [`protocol.md`](protocol.md) "Holder utility".
 
 ## 7. Conventions
 

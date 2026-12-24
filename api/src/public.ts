@@ -35,6 +35,7 @@ export function appConfig(d: Deps): ApiConfig {
     identityRegistry: d.config.reputation.identityRegistry,
     reputationEnabled: d.config.reputation.enabled,
     teamTestWallets: d.config.teamTestWallets,
+    drafter: d.config.drafter ? { modelHost: new URL(d.config.drafter.baseUrl).host, perDay: d.limits.draftsPerDayIp, holderPerDay: d.limits.draftsPerDayHolder } : null,
     token: d.config.token && {
       address: d.config.token.address,
       symbol: d.config.token.symbol,

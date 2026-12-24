@@ -115,7 +115,7 @@
 
   /* ── later additions ──────────────────────── */
   --aqua-line: #fff3;
-  --field: url(/assets/tidal-field.webp?v=20261224-0916);
+  --field: url(/assets/tidal-field.webp?v=20261224-1021);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -123,7 +123,7 @@
 }
 
 /* The art variables the app reads; the body scope keeps them from being shadowed by :root. */
-body{--headland:url(/assets/tidal-field.webp?v=20261224-0916);--chart-art:url(/assets/passage.svg?v=20261224-0916)}
+body{--headland:url(/assets/tidal-field.webp?v=20261224-1021);--chart-art:url(/assets/passage.svg?v=20261224-1021)}
 body .btn,body .copy,body .doc-actions button{font:570 14px/1.3 var(--font-ui);letter-spacing:-.01em;border-radius:9px;box-shadow:none}
 body .btn.btn-primary{position:relative;clip-path:none;box-shadow:none}
 body .btn.btn-primary:hover{filter:brightness(1.07);box-shadow:none}

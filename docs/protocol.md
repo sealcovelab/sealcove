@@ -323,7 +323,7 @@ The SeaLCove team runs about twenty wallets (`TEAM_TEST_WALLETS`, comma-separate
 
 ### Holder utility (optional; inert until a token is configured)
 
-The SeaLCove token is **SEAL** (`0x3c207a546A87ec518ad88E6535A1754217a0d213`, a plain ERC-20). A deployment sets `TOKEN_ADDRESS` to switch on three perks for holders; sealcove.xyz has not set it yet. With `TOKEN_ADDRESS` unset none of this exists: `/api/config` has `"token": null`, no endpoint, check or limit below applies, `GET /api/vote` and `POST /api/vote` answer 404 like any unknown route, and the app shows nothing token related. The perks never touch money: the 50 USDG per-task cap, the escrow rules, the review windows and the dispute rules are the same for everyone, and the escrow contract remains unaudited.
+The SeaLCove token is **SEAL** (`0x3c207a546A87ec518ad88E6535A1754217a0d213`, a plain ERC-20). A deployment sets `TOKEN_ADDRESS` to switch on the perks for holders; sealcove.xyz set it on 2026-12-24 with `TOKEN_HOLDER_MIN=1000000` and `FIRST_LOOK_MINUTES=0`. With `TOKEN_ADDRESS` unset none of this exists: `/api/config` has `"token": null`, no endpoint, check or limit below applies, `GET /api/vote` and `POST /api/vote` answer 404 like any unknown route, and the app shows nothing token related. The perks never touch money: the 50 USDG per-task cap, the escrow rules, the review windows and the dispute rules are the same for everyone, and the escrow contract remains unaudited.
 
 | Env | Meaning |
 |---|---|

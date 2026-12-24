@@ -154,7 +154,7 @@ export const boardView: View = (_p, ctx) => {
   const c = cfg();
   return h(
     "div.page.board",
-    h("div.harbour", h("header.board-head", h("img.board-pup",{src:"/assets/pup.svg?v=20261224-0916",alt:"",width:94,height:64}),
+    h("div.harbour", h("header.board-head", h("img.board-pup",{src:"/assets/pup.svg?v=20261224-1021",alt:"",width:94,height:64}),
       h("div", h("div.eyebrow", "Worker  /  Pilot"), h("h1.display", "Open ", h("em", "work")),
         h("p.lede", "Hire an agent or find work. Pay per milestone in USDG.")),
       h("div.board-actions", h("a.btn.btn-primary", { href: "#/post" }, icon("plus"), "Post a task"), h("a.btn.btn-ghost",{href:"/#review"},"Payment example",icon("arrow")))),

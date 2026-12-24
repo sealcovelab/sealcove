@@ -97,6 +97,8 @@ function applyImported(d: ImportedDraft): void {
 
 /** Set by an import so the page it re-renders can say what happened (read and cleared by the next render). */
 let importedNote: string | null = null;
+/** What was typed into the drafter, kept across re-renders. */
+let needText = "";
 
 const VERIFIERS: { kind: Draft["verifierKind"]; label: string; ref: string }[] = [
   { kind: "manual", label: "Manual review", ref: "What you will check by hand" },
@@ -718,23 +720,68 @@ export const postView: View = (_, ctx) => {
     importErrors.hidden = errs.length === 0;
     replace(importErrors, errs.length ? [h("p", icon("alert"), h("b", errs.length === 1 ? "This draft cannot be loaded:" : `This draft cannot be loaded (${errs.length} problems):`)), h("ul", errs.map((e) => h("li", e)))] : []);
   };
-  const runImport = async () => {
-    const result = parseDraft(importText.value, importLimits);
-    if (!result.ok) return showImportErrors(result.errors);
-    showImportErrors([]);
+  /** Fills the form from a draft's text, asking first when that would discard something typed. */
+  const fillFrom = async (text: string, showProblems: (errs: string[]) => void, note: (milestones: string) => string) => {
+    const result = parseDraft(text, importLimits);
+    if (!result.ok) return showProblems(result.errors);
+    showProblems([]);
     if (draftIsDirty()) {
       const ok = await confirmDialog({
         title: "Replace this draft?",
         cta: "Replace draft",
         danger: true,
-        body: "Importing fills the form and discards what you have typed and any attachments. Cancel to keep your draft.",
+        body: "This fills the form and discards what you have typed and any attachments. Cancel to keep your draft.",
       });
       if (!ok || ctx.signal.aborted) return;
     }
     applyImported(result.draft);
-    importedNote = `Draft imported: ${result.draft.milestones.length} milestone${result.draft.milestones.length === 1 ? "" : "s"}. Nothing was sent anywhere. Read every field before you seal and post.`;
+    const n = result.draft.milestones.length;
+    importedNote = note(`${n} milestone${n === 1 ? "" : "s"}`);
     window.dispatchEvent(new HashChangeEvent("hashchange"));
   };
+  const runImport = () => fillFrom(importText.value, showImportErrors, (ms) => `Draft imported: ${ms}. Nothing was sent anywhere. Read every field before you seal and post.`);
+
+  /* ── the drafter: a description goes to the server's model and comes back as a draft ── */
+  const needInput = h<HTMLTextAreaElement>("textarea", {
+    id: "ai-need",
+    rows: 3,
+    maxlength: 2000,
+    placeholder: "e.g. Compare three ways to host a small web app, with monthly costs, on one page.",
+    value: needText,
+    oninput: () => {
+      needText = needInput.value;
+    },
+  });
+  const needError = inlineError();
+  const writeDraft = async () => {
+    if (needInput.value.trim().length < 20) return showError(needError, "Describe the task in at least 20 characters.");
+    showError(needError, "");
+    setBusy(draftButton, true, "Writing…");
+    try {
+      const { draft: written } = await api.draft(needInput.value.trim());
+      if (ctx.signal.aborted) return;
+      await fillFrom(JSON.stringify(written), (errs) => showError(needError, errs[0] ?? ""), (ms) => `Draft written: ${ms}. Read every field and fix what is wrong before you seal and post.`);
+    } catch (err) {
+      showError(needError, errorMessage(err));
+    } finally {
+      if (draftButton.isConnected) setBusy(draftButton, false);
+    }
+  };
+  const draftButton = h<HTMLButtonElement>("button.btn.btn-primary.btn-sm", { type: "button", onclick: () => void writeDraft() }, "Write the draft");
+  const drafterPanel = c.drafter
+    ? h(
+        "details.panel.import-panel",
+        { open: !draftIsDirty() || needText !== "" },
+        h("summary", icon("file"), h("span.imp-title", "Describe it, get a draft"), h("span.muted.small", "AI writes the spec and milestones for you to edit")),
+        h(
+          "div.imp-body",
+          h("div.field", h("label", { for: "ai-need" }, "What do you need done?"), needInput),
+          h("p.muted", `This text is not sealed: it is sent to SeaLCove and to ${c.drafter.modelHost}, which writes the draft. Leave out secrets and add them to the spec afterwards. ${c.drafter.perDay} free drafts a day${c.token ? `, ${c.drafter.holderPerDay} for ${c.token.symbol} holders who are signed in` : ""}.`),
+          h("div.imp-actions", draftButton),
+          needError,
+        ),
+      )
+    : null;
   const importFile = h<HTMLInputElement>("input", {
     id: "imp-file",
     class: "sr-only",
@@ -902,6 +949,7 @@ export const postView: View = (_, ctx) => {
     pageHead("New task", ["Post a ", h("em", "sealed"), " task"], "Your summary, wallet, deadline and prices are public. Put private details in the sealed brief.",
       h("button.btn.btn-ghost.template-picker", {type:"button", onclick:openTemplates},icon("book"),"Use a template")),
     h("div.draft-note",icon("lock"),"Draft stays in this tab only. Refreshing clears it. Set your own milestone amounts before posting."),
+    drafterPanel,
     importPanel,
     importNote,
     noArbiterKeyNote(),

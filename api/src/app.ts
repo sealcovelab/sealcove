@@ -15,6 +15,8 @@ import {
 } from "./disputes.ts";
 import { HttpError, MAX_BODY_BYTES, MAX_EVIDENCE_BODY_BYTES, MAX_SMALL_BODY_BYTES, address, json, readJson } from "./http.ts";
 import { RateLimiter, clientKey, enforce, holderLimits } from "./limits.ts";
+import { createDrafter, draftModel, type DraftModel } from "./drafter.ts";
+import { createFeed } from "./feed.ts";
 import { createFinished } from "./finished.ts";
 import { teamParam } from "./team.ts";
 import { createMetrics, prometheus } from "./metrics.ts";
@@ -59,6 +61,8 @@ export interface AppOptions {
   webhookSender?: Sender;
   /** Resolves a webhook host when it is registered (tests inject a fake). */
   webhookResolver?: Resolver;
+  /** Replaces the Task Drafter's model (tests). */
+  draftModel?: DraftModel;
 }
 
 export interface App {
@@ -130,6 +134,9 @@ export function createApp(o: AppOptions): App {
   const agents = createAgentReads(d);
   const finished = createFinished(d);
   const reputation = createReputationReads(d);
+  const feed = createFeed(d, stats);
+  const drafting = o.draftModel ?? (d.config.drafter ? draftModel(d.config.drafter) : null);
+  const drafter = drafting && createDrafter(d, drafting);
   const https = d.config.publicUrl.startsWith("https://");
   const headers = securityHeaders(d.config.rpcUrl, https);
   const isReady = o.isReady ?? (() => true);
@@ -202,6 +209,10 @@ export function createApp(o: AppOptions): App {
   });
 
   on("GET", "/api/config", () => json(appConfig(d)));
+  on("POST", "/api/draft", async (c) => {
+    if (!drafter) throw new HttpError(404, "drafting is not enabled on this server");
+    return json(await drafter(c.me, c.ip, await body(c)));
+  });
   on("GET", "/api/stats", (c) => json(stats(teamParam(c.url))));
   on("GET", "/api/metrics", () => json(metrics()));
   on("GET", "/api/proof/:id", async (c) => {
@@ -370,6 +381,12 @@ export function createApp(o: AppOptions): App {
     if (url.pathname === "/metrics" && (req.method === "GET" || req.method === "HEAD")) {
       return new Response(req.method === "HEAD" ? null : prometheus(metrics(), { sweeperLastRun }), {
         headers: { "content-type": "text/plain; version=0.0.4; charset=utf-8", "cache-control": "no-store" },
+      });
+    }
+    if (url.pathname === "/feed.xml" && (req.method === "GET" || req.method === "HEAD")) {
+      const xml = await feed();
+      return new Response(req.method === "HEAD" ? null : xml, {
+        headers: { "content-type": "application/atom+xml; charset=utf-8", "cache-control": "public, max-age=60", "access-control-allow-origin": "*" },
       });
     }
     if (!url.pathname.startsWith("/api/")) {

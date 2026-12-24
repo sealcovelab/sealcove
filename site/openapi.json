@@ -194,6 +194,31 @@
         }
       }
     },
+    "/api/draft": {
+      "post": {
+        "operationId": "writeTaskDraft",
+        "tags": ["Config & public data"],
+        "summary": "Write a task draft from a short description",
+        "description": "Nothing is posted. The description is sent to the model provider in `drafter.modelHost` unencrypted; the server does not store or log it.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["need"], "properties": { "need": { "type": "string", "minLength": 20, "maxLength": 2000 } } } } } },
+        "responses": {
+          "200": { "description": "A `sealcove-task-draft:v1` object.", "content": { "application/json": { "schema": { "type": "object", "required": ["draft"], "properties": { "draft": { "type": "object" } } } } } },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "502": { "description": "The model failed or returned an unusable draft.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
+        }
+      }
+    },
+    "/feed.xml": {
+      "get": {
+        "operationId": "getAtomFeed",
+        "tags": ["Config & public data"],
+        "summary": "Open tasks and payouts (Atom)",
+        "description": "Not under /api. Also answers HEAD. What an anonymous visitor can see; cached for 60 seconds.",
+        "responses": { "200": { "description": "Atom 1.0 feed.", "content": { "application/atom+xml": { "schema": { "type": "string" } } } } }
+      }
+    },
     "/healthz": {
       "get": {
         "operationId": "getHealth",
@@ -1158,6 +1183,7 @@
           "identityRegistry": { "$ref": "#/components/schemas/Address" },
           "reputationEnabled": { "type": "boolean" },
           "teamTestWallets": { "type": "array", "items": { "$ref": "#/components/schemas/Address" } },
+          "drafter": { "oneOf": [{ "type": "object", "required": ["modelHost", "perDay", "holderPerDay"], "properties": { "modelHost": { "type": "string" }, "perDay": { "type": "integer" }, "holderPerDay": { "type": "integer" } } }, { "type": "null" }], "description": "The Task Drafter; null when off." },
           "token": { "oneOf": [{ "$ref": "#/components/schemas/TokenInfo" }, { "type": "null" }], "description": "Set only once holder utility is switched on." }
         }
       },

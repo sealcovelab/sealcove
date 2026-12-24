@@ -252,6 +252,7 @@ export interface Metrics {
 
 export const api = {
   config: () => json<AppConfig>("GET", "/api/config"),
+  draft: (need: string) => json<{ draft: unknown }>("POST", "/api/draft", { need }),
   nonce: () => json<{ nonce: string }>("GET", "/api/auth/nonce"),
   verify: (message: string, signature: Hex) => json<{ address: Hex }>("POST", "/api/auth/verify", { message, signature }),
   session: () => json<{ address: Hex | null }>("GET", "/api/auth/session"),

@@ -31,6 +31,12 @@ export interface Limits {
   relayTxsPerDayWallet: number;
   /** The same per rolling hour: stops a burst the daily budget would still allow. */
   relayTxsPerHourWallet: number;
+  /** Task drafts written by the model per client address per day (each one costs the operator money). */
+  draftsPerDayIp: number;
+  /** The same for a signed-in holder, counted per wallet instead. */
+  draftsPerDayHolder: number;
+  /** All drafts per day: the spending ceiling. */
+  draftsPerDayTotal: number;
 }
 
 export const DEFAULT_LIMITS: Limits = {
@@ -48,6 +54,9 @@ export const DEFAULT_LIMITS: Limits = {
   maxDbMb: 4096,
   relayTxsPerDayWallet: 60,
   relayTxsPerHourWallet: 20,
+  draftsPerDayIp: 5,
+  draftsPerDayHolder: 30,
+  draftsPerDayTotal: 200,
 };
 
 const ENV_KEYS: Record<keyof Limits, string> = {
@@ -65,6 +74,9 @@ const ENV_KEYS: Record<keyof Limits, string> = {
   maxDbMb: "MAX_DB_MB",
   relayTxsPerDayWallet: "RELAY_TXS_PER_DAY_WALLET",
   relayTxsPerHourWallet: "RELAY_TXS_PER_HOUR_WALLET",
+  draftsPerDayIp: "DRAFTS_PER_DAY_IP",
+  draftsPerDayHolder: "DRAFTS_PER_DAY_HOLDER",
+  draftsPerDayTotal: "DRAFTS_PER_DAY_TOTAL",
 };
 
 /** Limits from the environment; every value is a non-negative integer, a missing one keeps its default. */

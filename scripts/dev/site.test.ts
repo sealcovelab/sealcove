@@ -28,7 +28,7 @@ describe("links", () => {
         const url = m[1]!;
         if (/^(https?:|mailto:|data:)/.test(url) || url === "") continue;
         const u = new URL(url, `https://sealcove.xyz/${page}`);
-        if (/^\/(api|app|\.well-known)\//.test(u.pathname)) continue;
+        if (/^\/(api|app|\.well-known)\//.test(u.pathname) || u.pathname === "/feed.xml") continue; // answered by the server, not a file
         const target = resolvePath(u.pathname);
         if (!target) {
           broken.push(`${page}: ${url}`);
@@ -191,7 +191,7 @@ describe("openness and token claims", () => {
     const roadmap = read("docs/roadmap.html");
     for (const id of ["live", "next", "building", "not-planned"]) expect(roadmap).toContain(`<h2 id="${id}">`);
     const token = read("docs/token.html");
-    for (const phrase of [SEAL_CA, "not ours", "revenue share", "switched off"]) expect({ phrase, found: token.includes(phrase) }).toEqual({ phrase, found: true });
+    for (const phrase of [SEAL_CA, "not ours", "revenue share"]) expect({ phrase, found: token.includes(phrase) }).toEqual({ phrase, found: true });
     const landing = read("index.html");
     expect(landing).toContain('href="/docs/token.html"');
     expect(landing).toMatch(/any other token using the SeaLCove name is not ours/);

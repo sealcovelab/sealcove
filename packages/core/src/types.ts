@@ -305,6 +305,8 @@ export interface AppConfig {
   teamTestWallets: Hex[];
   /** The holder-utility token; null while the deployment has none (the vote, holder perks and `#/vote` are then off). */
   token: TokenInfo | null;
+  /** The Task Drafter (`POST /api/draft`): who receives the description, and free drafts per address a day. Null or absent: off. */
+  drafter?: { modelHost: string; perDay: number; holderPerDay: number } | null;
 }
 
 /** One entry of the weekly vote's ballot. */
