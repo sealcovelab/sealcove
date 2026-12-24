@@ -51,5 +51,9 @@ if grep -qE '^(api/|packages/|package.json|bun.lock)' <<<"$CHANGED"; then
   wait_healthy || { echo "API did not become healthy after restart" >&2; false; }
   echo "api restarted and healthy"
 fi
+if grep -qE '^(examples/|packages/|package.json|bun.lock)' <<<"$CHANGED" && systemctl is-active -q sealcove-worker; then
+  systemctl restart sealcove-worker
+  echo "worker agent restarted"
+fi
 rm -rf "$BAK"
 echo "released ${REV:0:7} (was ${PREV:0:7})"

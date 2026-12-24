@@ -82,8 +82,9 @@ encrypt() { # encrypt IN OUT
 }
 # Key files from ~/.sealcove that exist, into the global `files`; shared by the upload and the verify so both agree on the set.
 secret_files() {
-  files=(); for f in ${OFFSITE_SECRET_FILES:-prod-v2.env verifier.key webhook.key}; do [ -f "$STATE_DIR/$f" ] && files+=("$f"); done
-  [ "${#files[@]}" -gt 0 ] || die "OFFSITE_INCLUDE_SECRETS=1 but none of ${OFFSITE_SECRET_FILES:-prod-v2.env verifier.key webhook.key} exists in $STATE_DIR"
+  local names="${OFFSITE_SECRET_FILES:-prod-v2.env verifier.key webhook.key worker/wallet.key}"
+  files=(); for f in $names; do [ -f "$STATE_DIR/$f" ] && files+=("$f"); done
+  [ "${#files[@]}" -gt 0 ] || die "OFFSITE_INCLUDE_SECRETS=1 but none of $names exists in $STATE_DIR"
 }
 # Stored keys (prefix stripped) under DIR whose name matches RE, oldest first (names embed a fixed-width UTC stamp).
 list_keys() { # list_keys DIR RE

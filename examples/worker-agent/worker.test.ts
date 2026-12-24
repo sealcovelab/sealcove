@@ -83,11 +83,12 @@ describe("worker agent", () => {
     const drafted: string[] = [];
     const log: string[] = [];
     const worker = createWorker({
+      modelHost: "model.test",
       client: agentClient,
       llm: async (system, user) => {
         if (system.startsWith("You pick jobs")) {
           triaged.push(user);
-          return JSON.stringify({ accept: !user.includes("Run my benchmark"), pitch: "Automated agent." });
+          return JSON.stringify({ accept: !user.includes("Run my benchmark"), pitch: "I would compare them." });
         }
         drafted.push(user);
         return "# Report\nDONE";
@@ -104,7 +105,9 @@ describe("worker agent", () => {
     await worker.tick();
     await worker.tick();
     expect(triaged).toHaveLength(2); // the code task is filtered out, and nothing is judged twice
-    expect((await requester.getTask(task.id)).requests.map((r) => r.worker)).toEqual([agentClient.address]);
+    expect((await requester.getTask(task.id)).requests.map((r) => [r.worker, r.pitch])).toEqual([
+      [agentClient.address, "Automated agent: your brief is sent to model.test to do the work. I would compare them."],
+    ]);
     expect((await requester.getTask(needsCode.task.id)).requests).toEqual([]);
     expect((await requester.getTask(otherCategory.task.id)).requests).toEqual([]);
 
@@ -126,5 +129,42 @@ describe("worker agent", () => {
     const paid = (await requester.getTask(task.id)).task.milestones[0]!;
     expect([paid.status, paid.releaseHow]).toEqual(["released", 2]);
     expect(log.filter((l) => l.includes("failed"))).toEqual([]);
+  });
+
+  test("a request nobody answers stops blocking new ones after a day", async () => {
+    skew = 0; // sign-in messages carry the real time
+    let later = 0; // only the agent's clock moves
+    const requester = client(privateKeyToAccount(generatePrivateKey()));
+    const worker = createWorker({
+      client: client(privateKeyToAccount(generatePrivateKey())),
+      llm: async () => '{"accept": true, "pitch": "ok"}',
+      modelHost: "model.test",
+      categories: ["ops"],
+      minUsdg: "0",
+      maxActive: 1,
+      maxPending: 1,
+      hasVerifier: true,
+      now: () => now() + later,
+      log: () => {},
+    });
+    const post = () =>
+      requester.postTask({
+        summary: "Write the weekly runbook",
+        category: "ops",
+        spec: "one page",
+        acceptance: "reads well",
+        verifier: { kind: "manual", ref: "read it" },
+        milestones: [{ title: "Runbook", amountUsdg: "0.5" }],
+        deadlineHours: 72,
+      });
+    const requests = async (id: string) => (await requester.getTask(id)).requests.length;
+    const first = await post();
+    await worker.tick();
+    const second = await post();
+    await worker.tick();
+    expect([await requests(first.task.id), await requests(second.task.id)]).toEqual([1, 0]);
+    later = 24 * 3600;
+    await worker.tick();
+    expect(await requests(second.task.id)).toBe(1);
   });
 });

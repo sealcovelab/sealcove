@@ -1,0 +1,50 @@
+[Unit]
+Description=SeaLCove team worker agent (examples/worker-agent)
+After=network-online.target sealcove-api.service
+Wants=network-online.target
+StartLimitIntervalSec=0
+OnFailure=sealcove-alert@%n.service
+
+[Service]
+Type=simple
+WorkingDirectory=/root/sealcove-release
+# LLM_API_KEY only; mode 600, never in the repository.
+EnvironmentFile=/root/.sealcove/worker.env
+Environment=SEALCOVE_URL=https://sealcove.xyz
+Environment=SEALCOVE_ESCROW=0x54B0707dFe33F398874190Cd4A69E159b714BEA1
+Environment=SEALCOVE_ARBITER=0xA6C3B189987529Ca52272a4C1a76aF19319E3022
+Environment=SEALCOVE_KEY_FILE=/root/.sealcove/worker/wallet.key
+Environment=SEALCOVE_KEY_PIN_FILE=/root/.sealcove/worker/key-pins.json
+Environment=LLM_BASE_URL=https://api.deepseek.com
+Environment=LLM_MODEL=deepseek-flash
+ExecStart=/root/.bun/bin/bun examples/worker-agent/main.ts
+Restart=always
+RestartSec=10
+
+# This process reads text written by strangers: it sees the release tree, bun and its own wallet directory, not the
+# database or the server's keys next to it.
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=tmpfs
+BindReadOnlyPaths=/root/.bun /root/sealcove-release
+BindPaths=/root/.sealcove/worker
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+SystemCallArchitectures=native
+UMask=0077
+MemoryMax=512M
+TasksMax=64
+
+[Install]
+WantedBy=multi-user.target

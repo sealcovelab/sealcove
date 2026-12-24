@@ -273,6 +273,45 @@ esac
     expect((await watch(h, { STUB_ESCROW_BALANCE: "99999999999999", MAX_ESCROW_USDG: "0" })).code).toBe(0);
   });
 
+  test("the worker agent's model credit: low, empty or a rejected key is a problem; enough, unreachable or no agent is not", async () => {
+    let reply = { status: 200, available: true, usd: "1.00" };
+    const seen: (string | null)[] = [];
+    const llm = Bun.serve({
+      port: 0,
+      fetch: (req) => {
+        seen.push(req.headers.get("authorization"));
+        return Response.json({ is_available: reply.available, balance_infos: [{ currency: "USD", total_balance: reply.usd }] }, { status: reply.status });
+      },
+    });
+    try {
+      const h = home(); stubs(h);
+      writeFileSync(join(h, ".sealcove", "db-backups", "sealcove-20261215T010000Z.db.gz"), "x");
+      keysRegistered = true; keysSigned = true; sent.length = 0;
+      const check = () => watch(h, { LLM_BALANCE_URL: `http://127.0.0.1:${llm.port}/user/balance` });
+      reply.usd = "0.01";
+      expect((await check()).code).toBe(0); // no worker.env: no agent here, nothing is asked
+      expect(seen).toEqual([]);
+
+      writeFileSync(join(h, ".sealcove", "worker.env"), "LLM_API_KEY=sk-test\n");
+      const low = await check();
+      expect(low.code).toBe(1);
+      expect(low.err).toContain("model credit is low: 0.01 USD");
+      expect(seen).toEqual(["Bearer sk-test"]);
+
+      reply = { status: 200, available: false, usd: "5.00" };
+      expect((await check()).err).toContain("no usable credit");
+      reply = { status: 401, available: true, usd: "5.00" };
+      expect((await check()).err).toContain("model API key is rejected");
+      reply = { status: 200, available: true, usd: "5.00" };
+      expect((await check()).code).toBe(0);
+      reply = { status: 500, available: true, usd: "0.00" };
+      expect((await check()).code).toBe(0);
+      expect((await watch(h, { LLM_BALANCE_URL: "http://127.0.0.1:1/user/balance" })).code).toBe(0);
+    } finally {
+      llm.stop(true);
+    }
+  });
+
   test("a full disk is only a problem once MAX_DISK_PCT is set (a shared host's disk is not alarmed by default)", async () => {
     const h = home(); stubs(h);
     writeFileSync(join(h, ".sealcove", "db-backups", "sealcove-20261215T010000Z.db.gz"), "x");

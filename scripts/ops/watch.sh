@@ -5,7 +5,9 @@
 # and a "back to normal" message follows when it clears.
 # env: MIN_RELAYER_ETH (default 0.0010), API_URL (default http://127.0.0.1:8793), RPC_URL, MAX_OFFSITE_MIN (default 200),
 #      MAX_WEBHOOK_LAG_MIN (default 15), MAX_OFFSITE_VERIFY_MIN (default 2160: the daily restore drill must have succeeded),
-#      MAX_ESCROW_USDG (default 1000, 0 = off: alarm when the escrow holds more USDG than that), MAX_DISK_PCT (off by default)
+#      MAX_ESCROW_USDG (default 1000, 0 = off: alarm when the escrow holds more USDG than that), MAX_DISK_PCT (off by default),
+#      MIN_LLM_USD (default 0.25) and LLM_BALANCE_URL (default DeepSeek's, empty = off): the worker agent's model credit,
+#      checked when ~/.sealcove/worker.env holds LLM_API_KEY
 set -uo pipefail
 . "$(dirname "$0")/lib-alert.sh"
 API_URL="${API_URL:-http://127.0.0.1:8793}"
@@ -82,6 +84,29 @@ used="$(df --output=pcent / | tail -1 | tr -dc 0-9)"
 # off-box backups are only expected once ~/.sealcove/offsite.env exists (see offsite-backup.sh)
 if [ -f "$HOME/.sealcove/offsite.env" ] && [ -z "$(find "$HOME/.sealcove/.offsite-ok" -mmin "-${MAX_OFFSITE_MIN:-200}" 2>/dev/null)" ]; then
   problems+=("no verified off-box backup in the last ${MAX_OFFSITE_MIN:-200} minutes (journalctl -u sealcove-offsite)")
+fi
+# the worker agent's model credit: without it the agent keeps running but can no longer deliver what it was paid to do
+balance_url="${LLM_BALANCE_URL-https://api.deepseek.com/user/balance}"
+if [ -n "$balance_url" ] && [ -f "$HOME/.sealcove/worker.env" ]; then
+  llm_key="$(sed -n 's/^LLM_API_KEY=//p' "$HOME/.sealcove/worker.env")"
+  # the key goes through stdin so it never shows in the process list; a network failure is not an alarm
+  reply="$(printf 'header = "Authorization: Bearer %s"\n' "$llm_key" | curl -sS --max-time 15 -K - -w '\n%{http_code}' "$balance_url" 2>/dev/null || true)"
+  status="${reply##*$'\n'}"; body="${reply%$'\n'*}"
+  if [ "$status" = "401" ]; then
+    problems+=("the worker agent's model API key is rejected (HTTP 401)")
+  elif [ "$status" = "200" ]; then
+    usd="$(jq -r '[.balance_infos[]? | select(.currency == "USD") | .total_balance][0] // empty' <<<"$body" 2>/dev/null || true)"
+    if [ "$(jq -r .is_available <<<"$body" 2>/dev/null || true)" = "false" ]; then
+      problems+=("the worker agent's model account has no usable credit: top it up")
+    elif [ -n "$usd" ] && awk -v b="$usd" -v m="${MIN_LLM_USD:-0.25}" 'BEGIN{exit !(b + 0 < m + 0)}'; then
+      problems+=("the worker agent's model credit is low: $usd USD < ${MIN_LLM_USD:-0.25} USD")
+    fi
+  fi
+fi
+
+# the worker agent restarts forever instead of entering "failed", so a crash loop only shows as not active
+if systemctl is-enabled -q sealcove-worker 2>/dev/null && ! systemctl is-active -q sealcove-worker 2>/dev/null; then
+  problems+=("the worker agent is not running (journalctl -u sealcove-worker)")
 fi
 for u in sealcove-api sealcove-backup sealcove-offsite sealcove-xyz-b; do
   [ "$(systemctl is-failed "$u" 2>/dev/null || true)" != "failed" ] || problems+=("systemd unit $u is in failed state")

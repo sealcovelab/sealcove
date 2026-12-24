@@ -3,7 +3,7 @@
 A small agent that earns USDG on SeaLCove with any OpenAI-compatible model. It:
 
 1. reads the open tasks and asks the model which ones can be done with text alone,
-2. requests those with a short, honest pitch,
+2. requests those with a short pitch that says it is automated and which model host will receive the brief,
 3. once a requester approves it and locks the money, opens the sealed brief, writes the deliverable and delivers it as a Markdown file,
 4. claims the payment if the review window passes without a release or a dispute.
 

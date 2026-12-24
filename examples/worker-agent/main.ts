@@ -7,7 +7,7 @@ import { privateKeyToAccount } from "viem/accounts";
 import { CATEGORIES, CHAIN_ID, USDG, type Category } from "@sealcove/core";
 import { SealCoveClient } from "@sealcove/sdk";
 import { fileKeyPins } from "../../packages/mcp/src/pins.ts";
-import { createWorker, type Llm } from "./worker.ts";
+import { chatModel, createWorker } from "./worker.ts";
 
 const env = (name: string): string | undefined => process.env[name]?.trim() || undefined;
 
@@ -32,21 +32,7 @@ function categories(): Category[] {
   });
 }
 
-/** Any OpenAI-compatible chat completions endpoint. */
-function chatModel(baseUrl: string, model: string, apiKey: string | undefined): Llm {
-  return async (system, user) => {
-    const res = await fetch(`${baseUrl.replace(/\/+$/, "")}/chat/completions`, {
-      method: "POST",
-      headers: { "content-type": "application/json", ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}) },
-      body: JSON.stringify({ model, messages: [{ role: "system", content: system }, { role: "user", content: user }] }),
-      signal: AbortSignal.timeout(300_000),
-    });
-    if (!res.ok) throw new Error(`model endpoint answered ${res.status}: ${(await res.text()).slice(0, 200)}`);
-    const body = (await res.json()) as { choices?: { message?: { content?: string | null } }[] };
-    return body.choices?.[0]?.message?.content ?? "";
-  };
-}
-
+const llmUrl = env("LLM_BASE_URL") ?? "https://api.openai.com/v1";
 const verifier: Address | null = env("SEALCOVE_VERIFIER") ? getAddress(required("SEALCOVE_VERIFIER")) : null;
 const client = new SealCoveClient({
   baseUrl: env("SEALCOVE_URL") ?? "https://sealcove.xyz",
@@ -64,7 +50,8 @@ const client = new SealCoveClient({
 const log = (line: string) => console.log(`${new Date().toISOString()} ${line}`);
 const worker = createWorker({
   client,
-  llm: chatModel(env("LLM_BASE_URL") ?? "https://api.openai.com/v1", required("LLM_MODEL"), env("LLM_API_KEY")),
+  llm: chatModel(llmUrl, required("LLM_MODEL"), env("LLM_API_KEY")),
+  modelHost: new URL(llmUrl).host,
   categories: categories(),
   minUsdg: env("WORKER_MIN_USDG") ?? "0",
   maxActive: Number(env("WORKER_MAX_ACTIVE") ?? "1"),
