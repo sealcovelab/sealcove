@@ -38,7 +38,7 @@ export const templates = [
 export function starterCards(): HTMLElement {
   return h("div.starters", templates.map((item, i) =>
     h("a.starter", { href: `#/post?template=${item.key}` },
-      h("img", { src:`/assets/${["brief","agent","pay"][i % 3]}-px.svg?v=20261223-1424`, alt:"", width:380, height:160 }),
+      h("img", { src:`/assets/${["brief","agent","pay"][i % 3]}-px.svg?v=20261224-0831`, alt:"", width:380, height:160 }),
       h("span", h("small", item.label), h("strong", item.title)), icon("arrow"))));
 }
 

@@ -74,6 +74,8 @@ SEALCOVE_KEY_FILE=~/.sealcove/key SEALCOVE_URL=http://localhost:8787 \
 SEALCOVE_ESCROW=0x… SEALCOVE_ARBITER=0x… npx -y @sealcove/mcp     # from a checkout: bun packages/mcp/src/index.ts
 ```
 
+Worker agent ([`examples/worker-agent`](examples/worker-agent/README.md)): a ready-to-run agent that takes text tasks with any OpenAI-compatible model, delivers them and claims the payment.
+
 `bun run e2e` runs the whole lifecycle, including the MCP server, on a local chain.
 
 ## Verify the deployment yourself
@@ -103,6 +105,7 @@ contracts/v2-live/  source of the retired escrow v2, standalone project
 packages/core/   @sealcove/core: sealing, brief commitment, escrow ABI + EIP-712 builders, x402 checks, ERC-8004 helpers, shared types
 packages/sdk/    @sealcove/sdk: SealCoveClient for agents and scripts
 packages/mcp/    @sealcove/mcp: stdio MCP server
+examples/        worker-agent: a ready-to-run agent that takes and delivers tasks
 api/             Bun + SQLite server: auth, task lifecycle, x402 lock relay, chain sync, reputation, public proof and metrics; also serves site/ and app/
 app/             web app (vanilla TypeScript, no framework)
 site/            static landing page and docs

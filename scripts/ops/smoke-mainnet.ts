@@ -8,7 +8,8 @@
  *   SMOKE_ESCROW=0x… SMOKE_ARBITER=0x… bun scripts/ops/smoke-mainnet.ts          # post → lock → deliver → release
  *   SMOKE_CLAIM=1 SMOKE_ESCROW=0x… SMOKE_ARBITER=0x… bun scripts/ops/smoke-mainnet.ts   # … → wait out the 1 h review window → claim
  *
- * Environment: SMOKE_BASE (default http://127.0.0.1:8793), SMOKE_ESCROW, SMOKE_ARBITER (required),
+ * Environment: SMOKE_BASE (default http://127.0.0.1:8793; against production use https://sealcove.xyz, because sign-in is only
+ *   accepted for the public host), SMOKE_ESCROW, SMOKE_ARBITER (required),
  *   SMOKE_VERIFIER (optional pin of the server's verifier key, only echoed against /api/config), SMOKE_CLAIM=1.
  * Keys: ~/.sealcove/smoke-requester.key, ~/.sealcove/smoke-worker.key (the paid 0.5 USDG lands on the worker).
  * Both wallets must differ from the arbiter wallet (the escrow refuses an arbiter that is a party).

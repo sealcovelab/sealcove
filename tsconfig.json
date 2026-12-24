@@ -26,6 +26,7 @@
     "api/src",
     "api/test",
     "app/src",
-    "scripts"
+    "scripts",
+    "examples"
   ]
 }

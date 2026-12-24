@@ -12,7 +12,7 @@
     "dev:api": "bun --env-file=.env.dev api/src/main.ts",
     "build:app": "bun build app/src/main.ts --outdir app/dist --target browser --minify --splitting",
     "start": "bun api/src/main.ts",
-    "test": "bun test packages api app/test scripts/dev/site.test.ts scripts/dev/ops.test.ts",
+    "test": "bun test packages api app/test examples scripts/dev/site.test.ts scripts/dev/ops.test.ts",
     "test:contracts": "cd contracts && forge test",
     "e2e": "bun scripts/dev/e2e.ts",
     "typecheck": "tsc -p .",
