@@ -936,6 +936,20 @@
         }
       }
     },
+    "/api/telegram/newtasks": {
+      "get": {
+        "operationId": "openTelegramNewTasks",
+        "tags": ["Telegram alerts"],
+        "summary": "Redirect to the bot, subscribing to new tasks",
+        "description": "No sign-in and no wallet. In the bot, press Start (or send `/newtasks`).",
+        "responses": {
+          "302": { "description": "To `https://t.me/<bot>?start=newtasks`." },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "503": { "$ref": "#/components/responses/Unavailable" }
+        }
+      }
+    },
     "/api/telegram/unlink": {
       "post": {
         "operationId": "deleteTelegramLink",

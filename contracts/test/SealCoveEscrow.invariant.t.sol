@@ -112,7 +112,7 @@ contract EscrowHandler is Sigs {
         return s >= SealCoveEscrow.Status.Locked && s <= SealCoveEscrow.Status.Disputed;
     }
 
-    function _legal(SealCoveEscrow.Status from, SealCoveEscrow.Status to) internal pure returns (bool) {
+    function _legal(SealCoveEscrow.Status from, SealCoveEscrow.Status to) internal pure virtual returns (bool) {
         if (from == to) return from == SealCoveEscrow.Status.Delivered; // only a redelivery is a no-change success
         if (from == SealCoveEscrow.Status.Locked) {
             return to == SealCoveEscrow.Status.Delivered || to == SealCoveEscrow.Status.Released
@@ -430,7 +430,7 @@ contract EscrowHandler is Sigs {
         }
     }
 
-    function _step(uint256 s) internal {
+    function _step(uint256 s) internal virtual {
         uint256 r = s % 100;
         uint256 n = _ids.length;
         if (n == 0 || r < 12) {
@@ -496,14 +496,17 @@ contract SealCoveEscrowInvariantTest is Test {
     EscrowHandler handler;
     address owner = makeAddr("owner");
 
+    /// The contract and the handler under test: the v2.2 suite overrides it.
+    function _deploy(address arbiter0, address verifier0) internal virtual {
+        escrow = new SealCoveEscrow(address(usdg), 50e6, owner, arbiter0, verifier0);
+        handler = new EscrowHandler(escrow, usdg, owner);
+    }
+
     function setUp() public {
         vm.chainId(4663);
         vm.warp(1_790_000_000);
         usdg = new MockUSDG();
-        address arbiter0 = vm.addr(0xA2B17E21);
-        address verifier0 = vm.addr(0xFE21F1E21);
-        escrow = new SealCoveEscrow(address(usdg), 50e6, owner, arbiter0, verifier0);
-        handler = new EscrowHandler(escrow, usdg, owner);
+        _deploy(vm.addr(0xA2B17E21), vm.addr(0xFE21F1E21));
 
         targetContract(address(handler));
         bytes4[] memory selectors = new bytes4[](1);

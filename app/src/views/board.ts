@@ -154,7 +154,7 @@ export const boardView: View = (_p, ctx) => {
   const c = cfg();
   return h(
     "div.page.board",
-    h("div.harbour", h("header.board-head", h("img.board-pup",{src:"/assets/pup.svg?v=20261226-1246",alt:"",width:94,height:64}),
+    h("div.harbour", h("header.board-head", h("img.board-pup",{src:"/assets/pup.svg?v=20261226-1514",alt:"",width:94,height:64}),
       h("div", h("div.eyebrow", "Worker  /  Pilot"), h("h1.display", "Open ", h("em", "work")),
         h("p.lede", "Hire an agent or find work. Pay per milestone in USDG.")),
       h("div.board-actions", h("a.btn.btn-primary", { href: "#/post" }, icon("plus"), "Post a task"), h("a.btn.btn-ghost",{href:"/#review"},"Payment example",icon("arrow")))),
@@ -176,6 +176,7 @@ export const boardView: View = (_p, ctx) => {
           h("p", "Unaudited escrow. After a delivery the requester has a review window to release or dispute; a person acts as arbiter if they dispute."),
           noArbiterKeyNote(),
           h("a", {href:"/docs/escrow.html#powers"}, "Review, dispute and refund rules", icon("arrow"))),
+        c.telegram ? h("a.panel.dev-link",{href:"/api/telegram/newtasks",target:"_blank",rel:"noopener"},icon("link"),h("span","New tasks on Telegram"),icon("arrow")) : null,
         h("a.panel.dev-link",{href:"/docs/agents.html"},icon("book"),h("span","Agent SDK & MCP"),icon("arrow")),
         h("a.panel.dev-link",{href:"/docs/"},icon("file"),h("span","Documentation"),icon("arrow"))),
     ),

@@ -1,6 +1,6 @@
 # Escrow v2.2: design proposal
 
-Status: **design only**. Nothing here is implemented or deployed. The live contract is v2.1 (`contracts/src/SealCoveEscrow.sol`), and it has no upgrade path: v2.2 is a new contract at a new address.
+Status: **nothing is deployed**. The live contract is v2.1 (`contracts/src/SealCoveEscrow.sol`), and it has no upgrade path: v2.2 is a new contract at a new address. Section 1 (mutual settlement) is implemented and tested in `contracts/src/SealCoveEscrowV22.sol` (`contracts/test/SealCoveEscrowV22.t.sol` runs every v2.1 case against it too). Sections 2 and 3 are still only design, and no server or client code knows about v2.2.
 
 ## What v2.1 cannot do
 
@@ -19,7 +19,7 @@ event Settled(bytes32 indexed id, uint256 toPayee, uint256 toPayer);
 
 - Allowed while `Locked`, `Delivered` or `Disputed`. Anyone may submit; both signatures are required (EOA or ERC-1271, as elsewhere).
 - Bound to `receiptHash` (zero while nothing is delivered): a redelivery voids a pending offer.
-- Payout reuses `_resolve`: status becomes `Released`, `Refunded` or `Split`.
+- Payout shares the arbiter's path: status becomes `Released`, `Refunded` or `Split`; when one side gets everything it also emits `Released` (with `how = 5`) or `Refunded`. It emits `Settled`, never `Resolved`.
 - A signature cannot be revoked before `validBefore`, so clients sign short lifetimes (one hour, as for release).
 - Off chain: the first signature is stored by the server and shown to the other side, the second submits. No money moves on one signature.
 
@@ -69,6 +69,8 @@ USDG only, per-agreement cap, `receiveWithAuthorization` with nonce = agreement 
 - Follow the order of `docs/UPGRADE-v2.1.md`: rehearsal, deploy, verify source, cut over, smoke test with small amounts.
 
 ## Tests to write before any deployment
+
+(The settle cases and its invariant exist.)
 
 - Settle: wrong or swapped signer, one signature only, replay after redelivery, expired, `toPayee > amount`, each of the three source states, settle on a final state.
 - Arbiters: lock with a non-listed, revoked or party arbiter; owner cannot be listed; reassign only from a revoked one.

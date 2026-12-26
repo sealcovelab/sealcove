@@ -394,6 +394,14 @@ const MIGRATIONS: string[] = [
   ALTER TABLE notify_events ADD COLUMN tg_done_at INTEGER;
   CREATE INDEX notify_telegram_due ON notify_events(tg_next_at) WHERE telegram = 1 AND tg_done_at IS NULL;
   `,
+  // 12: chats that asked the bot for new tasks (no wallet), with the last task each was told about.
+  `
+  CREATE TABLE telegram_feed (
+    chat_id INTEGER PRIMARY KEY,
+    seen_at INTEGER NOT NULL,
+    seen_id TEXT NOT NULL
+  );
+  `,
 ];
 
 

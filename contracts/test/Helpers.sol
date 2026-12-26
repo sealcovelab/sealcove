@@ -158,8 +158,13 @@ abstract contract Sigs is Test {
     /// Far-future `validBefore` for signatures that are not about expiry.
     uint256 internal constant FAR = type(uint64).max;
 
+    /// The escrow version under test: the v2.2 suites override it.
+    function _version() internal view virtual returns (string memory) {
+        return "2.1";
+    }
+
     function _typed(address esc, bytes32 structHash) internal view returns (bytes32) {
-        return keccak256(abi.encodePacked(hex"1901", _domain(esc, "2.1", block.chainid), structHash));
+        return keccak256(abi.encodePacked(hex"1901", _domain(esc, _version(), block.chainid), structHash));
     }
 
     function _receiptOf(address esc, bytes32 id) internal view returns (bytes32) {

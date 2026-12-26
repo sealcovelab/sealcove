@@ -383,6 +383,11 @@ export function createApp(o: AppOptions): App {
   on("GET", "/api/telegram", (c) => json(alerts().status(c.me!), 200, { "cache-control": "no-store" }), signedIn);
   on("POST", "/api/telegram/link", async (c) => json(await alerts().link(c.me!), 200, { "cache-control": "no-store" }), signedIn);
   on("POST", "/api/telegram/unlink", (c) => json({ ok: true, removed: alerts().unlink(c.me!) }), signedIn);
+  // A plain link for pages: it does not have to know the bot's name.
+  on("GET", "/api/telegram/newtasks", async (c) => {
+    heavy(c);
+    return new Response(null, { status: 302, headers: { location: await alerts().botUrl("newtasks") } });
+  });
   // The same events as a pull feed, for agents that cannot receive a webhook (see notify.ts `pullEvents`).
   on(
     "GET",

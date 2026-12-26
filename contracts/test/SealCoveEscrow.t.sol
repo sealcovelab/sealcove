@@ -55,8 +55,17 @@ contract SealCoveEscrowTest is Sigs {
         arbiter = vm.addr(arbiterKey);
         verifier = vm.addr(verifierKey);
         usdg = new MockUSDG();
-        escrow = new SealCoveEscrow(address(usdg), 50e6, owner, arbiter, verifier);
+        escrow = _deploy(address(usdg), 50e6, owner, arbiter, verifier);
         usdg.mint(payer, 1000e6);
+    }
+
+    /// The contract under test: the v2.2 suite overrides it, so every case here also runs against v2.2.
+    function _deploy(address token, uint256 cap_, address owner_, address arbiter_, address verifier_)
+        internal
+        virtual
+        returns (SealCoveEscrow)
+    {
+        return new SealCoveEscrow(token, cap_, owner_, arbiter_, verifier_);
     }
 
     // ================================================================== helpers
@@ -188,7 +197,7 @@ contract SealCoveEscrowTest is Sigs {
     }
 
     /// Vectors produced with viem (`hashTypedData`, `domainSeparator`, abi-encoded id) for escrow 0x11..11, chain 4663.
-    function test_vectorsMatchViem() public {
+    function test_vectorsMatchViem() public virtual {
         address at = 0x1111111111111111111111111111111111111111;
         vm.etch(at, address(escrow).code);
         SealCoveEscrow esc = SealCoveEscrow(at);
@@ -292,16 +301,16 @@ contract SealCoveEscrowTest is Sigs {
         emit SealCoveEscrow.ArbiterChanged(arbiter);
         vm.expectEmit(true, true, true, true);
         emit SealCoveEscrow.VerifierChanged(address(0));
-        SealCoveEscrow e = new SealCoveEscrow(address(usdg), 7e6, owner, arbiter, address(0));
+        SealCoveEscrow e = _deploy(address(usdg), 7e6, owner, arbiter, address(0));
         assertEq(e.verifier(), address(0));
         assertEq(e.arbiter(), arbiter);
 
         vm.expectRevert();
-        new SealCoveEscrow(address(0), 7e6, owner, arbiter, verifier);
+        _deploy(address(0), 7e6, owner, arbiter, verifier);
         vm.expectRevert();
-        new SealCoveEscrow(address(usdg), 7e6, address(0), arbiter, verifier);
+        _deploy(address(usdg), 7e6, address(0), arbiter, verifier);
         vm.expectRevert();
-        new SealCoveEscrow(address(usdg), 7e6, owner, address(0), verifier);
+        _deploy(address(usdg), 7e6, owner, address(0), verifier);
     }
 
     function test_setCapOnlyOwner() public {
@@ -653,7 +662,7 @@ contract SealCoveEscrowTest is Sigs {
 
     function test_lockBalanceDeltaMustMatchAmount() public {
         TestToken tok = new TestToken();
-        SealCoveEscrow e = new SealCoveEscrow(address(tok), 50e6, owner, arbiter, verifier);
+        SealCoveEscrow e = _deploy(address(tok), 50e6, owner, arbiter, verifier);
         tok.mint(payer, 100e6);
         SealCoveEscrow.LockParams memory p = _p(payee, AMOUNT, _deadline(), SALT);
         bytes32 id = _idOf(address(e), p);
@@ -1883,7 +1892,7 @@ contract SealCoveEscrowTest is Sigs {
 
     function test_payoutHooksCannotReenter() public {
         TestToken tok = new TestToken();
-        SealCoveEscrow e = new SealCoveEscrow(address(tok), 50e6, owner, arbiter, verifier);
+        SealCoveEscrow e = _deploy(address(tok), 50e6, owner, arbiter, verifier);
         tok.mint(payer, 100e6);
         Reenterer att = new Reenterer();
 
@@ -1927,7 +1936,7 @@ contract SealCoveEscrowTest is Sigs {
 
     function test_payerHookCannotReenter() public {
         TestToken tok = new TestToken();
-        SealCoveEscrow e = new SealCoveEscrow(address(tok), 50e6, owner, arbiter, verifier);
+        SealCoveEscrow e = _deploy(address(tok), 50e6, owner, arbiter, verifier);
         Reenterer att = new Reenterer();
         tok.mint(address(att), 100e6);
 
@@ -2224,7 +2233,7 @@ contract SealCoveEscrowTest is Sigs {
 
     function test_constructorRejectsOwnerEqualsArbiter() public {
         vm.expectRevert(SealCoveEscrow.OwnerIsArbiter.selector);
-        new SealCoveEscrow(address(usdg), 50e6, arbiter, arbiter, verifier);
+        _deploy(address(usdg), 50e6, arbiter, arbiter, verifier);
     }
 
     function test_ownershipTransferNeedsAcceptance() public {

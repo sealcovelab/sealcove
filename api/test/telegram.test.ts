@@ -161,6 +161,52 @@ function setup(cfg: ServerConfig = config) {
   return { clock, db, app, telegram, hooks, call, login, code, linked, isLinked, pass, delivered };
 }
 
+describe("new tasks", () => {
+  test("a subscriber without a wallet hears of each new open task once, until it turns them off or blocks the bot", async () => {
+    const s = setup();
+    const requester = (await s.login()).address;
+    const post = (name: string, summary: string) => {
+      const id = name.padEnd(16, "0");
+      s.db.query(
+        `INSERT INTO tasks (id, state, category, summary, requester, requester_key, bounty_atomic, deadline_hours, review_window_hours, auto_release, commitment, terms_hash, created_at, updated_at)
+         VALUES (?1, 'open', 'research', ?2, ?3, 'sealed-requester-key', 500000, 24, 24, 0, 'sealed-commitment', 'sealed-terms', ?4, ?4)`,
+      ).run(id, summary, requester, s.clock.now);
+      s.db.query("INSERT INTO milestones (task_id, idx, amount_atomic) VALUES (?1, 0, 500000)").run(id);
+    };
+    const news = (chat: number) => s.telegram.sent.filter((m) => m.chat_id === chat && m.text.includes("USDG ·")).map((m) => m.text);
+    const say = async (chat: number, text: string) => {
+      s.telegram.say(chat, text);
+      await s.app.pollTelegram();
+    };
+
+    post("before", "Already on the board");
+    s.clock.now += 10;
+    await say(7, "/newtasks");
+    await say(8, "/start newtasks"); // the link on the site
+    expect(s.telegram.sent.at(-1)!.text).toContain("Open right now: 1.");
+
+    s.clock.now += 10;
+    await s.pass();
+    expect([...news(7), ...news(8)]).toEqual([]); // no backlog
+
+    post("first", "Translate a page");
+    await s.pass();
+    await s.pass();
+    expect(news(7)).toHaveLength(1);
+    expect(news(7)[0]).toContain("0.5 USDG · research\nTranslate a page\n");
+    expect(news(8)).toHaveLength(1);
+
+    await say(7, "/newtasks off");
+    s.telegram.blocked.add(8);
+    s.clock.now += 10;
+    post("second", "Count the words");
+    post("third", "Check the links");
+    await s.pass();
+    expect([news(7).length, news(8).length]).toEqual([1, 1]);
+    expect(s.db.query("SELECT COUNT(*) AS n FROM telegram_feed").get()).toEqual({ n: 0 });
+  });
+});
+
 describe("without TELEGRAM_BOT_TOKEN", () => {
   test("the routes answer 404, the config says so and Telegram is never called", async () => {
     const s = setup({ ...config, telegramBotToken: null });

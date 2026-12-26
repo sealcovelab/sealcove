@@ -904,7 +904,7 @@ export async function pullEvents(d: Deps, me: Address, url: URL, signal: AbortSi
  */
 export async function notifySweep(d: Deps, send: Sender, queued?: () => void): Promise<void> {
   try {
-    if (!d.db.query("SELECT 1 FROM webhooks WHERE active = 1 UNION ALL SELECT 1 FROM event_feeds UNION ALL SELECT 1 FROM telegram_links LIMIT 1").get()) return;
+    if (!d.db.query("SELECT 1 FROM webhooks WHERE active = 1 UNION ALL SELECT 1 FROM event_feeds UNION ALL SELECT 1 FROM telegram_links UNION ALL SELECT 1 FROM telegram_feed LIMIT 1").get()) return;
     queueEvents(d);
     queued?.();
     await deliverDue(d, send);

@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { formatUsdg } from "@sealcove/core";
 import type { Address } from "viem";
 import { HttpError } from "./http.ts";
+import { isTeamTest } from "./team.ts";
 import type { Deps } from "./model.ts";
 import { MAX_ATTEMPTS, RETRY_DELAYS, envelope, pause, type EventRow, type EventType } from "./notify.ts";
 
@@ -38,7 +39,15 @@ interface Update {
   message?: { chat: { id: number; type: string }; text?: string };
 }
 
-const HELP = "SeaLCove alerts. To connect a wallet, open the SeaLCove app, choose \"Telegram alerts\" in the account menu and follow the link. Send /stop to disconnect.";
+const HELP =
+  "SeaLCove alerts.\n/newtasks: hear about every new task, no wallet needed (/newtasks off to stop).\nFor alerts about your own tasks, open the SeaLCove app, choose \"Telegram alerts\" in the account menu and follow the link.\n/stop: turn everything off.";
+const UNSUBSCRIBED = "You will get no more new-task alerts.";
+const COMMANDS = [
+  { command: "newtasks", description: "Hear about every new task" },
+  { command: "stop", description: "Turn all alerts off" },
+  { command: "help", description: "What this bot does" },
+];
+const NEW_TASKS_PER_MESSAGE = 5;
 // Names the wallet: a link someone else sent connects their wallet, and the reader has to be able to see that.
 const linkedText = (address: string): string =>
   `Connected to wallet ${address.slice(0, 6)}…${address.slice(-4)}. Alerts about its tasks will arrive here. If that is not your wallet, send /stop.`;
@@ -156,6 +165,66 @@ export function createTelegram(d: Deps, token: string, fetcher: TelegramFetch = 
     return rows.length > 0;
   }
 
+  const unsubscribe = (chat: number): boolean => d.db.query("DELETE FROM telegram_feed WHERE chat_id = ?").run(chat).changes > 0;
+  /** Everything this chat gets: its wallets' alerts and the new-task feed. */
+  function forget(chat: number): boolean {
+    const feed = unsubscribe(chat);
+    return unlinkChat(chat) || feed;
+  }
+
+  // ---- new tasks ----
+
+  // A task is listed to everyone only after the holders' first look, and is announced no sooner.
+  const listedAfter = (): number => (d.config.token?.firstLookMinutes ?? 0) * 60;
+
+  function subscribe(chat: number): string {
+    const now = d.now();
+    d.db.query("INSERT INTO telegram_feed (chat_id, seen_at, seen_id) VALUES (?, ?, '') ON CONFLICT (chat_id) DO NOTHING").run(chat, now);
+    const open = d.db.query<{ n: number }, [number, number]>("SELECT COUNT(*) AS n FROM tasks WHERE state = 'open' AND created_at + ?1 <= ?2").get(listedAfter(), now)!.n;
+    return `You will hear about new tasks here. Open right now: ${open}.\n${d.config.publicUrl}/app/#/board\n/newtasks off to stop.`;
+  }
+
+  /** One message per subscriber with the tasks listed since the last one. */
+  async function announce(signal: AbortSignal): Promise<void> {
+    const now = d.now();
+    if (now < quietUntil) return;
+    const delay = listedAfter();
+    const after = "t.state = 'open' AND t.created_at + ?1 <= ?2 AND (t.created_at + ?1 > f.seen_at OR (t.created_at + ?1 = f.seen_at AND t.id > f.seen_id))";
+    const due = d.db
+      .query<{ chat_id: number }, [number, number, number]>(
+        `SELECT f.chat_id FROM telegram_feed f WHERE EXISTS (SELECT 1 FROM tasks t WHERE ${after}) ORDER BY f.seen_at LIMIT ?3`,
+      )
+      .all(delay, now, BATCH);
+    for (const { chat_id } of due) {
+      if (signal.aborted) return;
+      const tasks = d.db
+        .query<{ id: string; category: string; summary: string; requester: string; atomic: number; listed: number }, [number, number, number]>(
+          `SELECT t.id, t.category, t.summary, t.requester, t.created_at + ?1 AS listed,
+             (SELECT SUM(amount_atomic) FROM milestones m WHERE m.task_id = t.id) AS atomic
+           FROM tasks t JOIN telegram_feed f ON f.chat_id = ?3 WHERE ${after} ORDER BY listed, t.id`,
+        )
+        .all(delay, now, chat_id);
+      const last = tasks.at(-1);
+      if (!last) continue;
+      const blocks = tasks.slice(0, NEW_TASKS_PER_MESSAGE).map((t) => {
+        const team = isTeamTest(d.config.teamTestWallets, t.requester, null) ? " · posted by the SeaLCove team" : "";
+        return [`${formatUsdg(BigInt(t.atomic))} USDG · ${t.category}${team}`, t.summary.replace(/\s+/g, " "), `${d.config.publicUrl}/app/#/task/${t.id}`].join("\n");
+      });
+      const more = tasks.length - blocks.length;
+      const text = [tasks.length === 1 ? "New task on SeaLCove" : `${tasks.length} new tasks on SeaLCove`, ...blocks, ...(more > 0 ? [`${more} more: ${d.config.publicUrl}/app/#/board`] : [])].join("\n\n");
+      const r = await send(chat_id, text, signal);
+      if (r.ok) d.db.query("UPDATE telegram_feed SET seen_at = ?2, seen_id = ?3 WHERE chat_id = ?1").run(chat_id, last.listed, last.id);
+      else if (signal.aborted) return;
+      else if (r.code === 403) forget(chat_id);
+      else {
+        // left unmarked: the next pass sends it
+        log(`sendMessage failed: ${r.error}`);
+        if (r.code === 429) quietUntil = d.now() + (r.retryAfter ?? 60);
+        if (r.code === 429 || r.code === 0 || r.code >= 500) return;
+      }
+    }
+  }
+
   /** Spends a link code: the chat now gets that wallet's alerts, instead of any chat it was linked to before. Null when the code is no good. */
   function redeem(code: string, chat: number): string | null {
     const now = d.now();
@@ -168,7 +237,8 @@ export function createTelegram(d: Deps, token: string, fetcher: TelegramFetch = 
   }
 
   let username: string | null = null;
-  async function link(me: Address): Promise<{ url: string; expiresAt: number }> {
+  /** `https://t.me/<this bot>?start=<payload>`. */
+  async function botUrl(payload: string): Promise<string> {
     if (username === null) {
       const r = await call("getMe", {});
       if (!r.ok) {
@@ -178,12 +248,17 @@ export function createTelegram(d: Deps, token: string, fetcher: TelegramFetch = 
       const bot = r.result as { username: string }; // the Bot API's `User`: a bot always has a username
       username = bot.username;
     }
+    return `https://t.me/${username}?start=${payload}`;
+  }
+
+  async function link(me: Address): Promise<{ url: string; expiresAt: number }> {
     const now = d.now();
     const expiresAt = now + CODE_SECONDS;
     const code = randomBytes(18).toString("base64url"); // only characters a `start` parameter may carry
+    const url = await botUrl(code);
     d.db.query("DELETE FROM telegram_codes WHERE address = ?1 OR expires_at <= ?2").run(me, now);
     d.db.query("INSERT INTO telegram_codes (code, address, expires_at) VALUES (?, ?, ?)").run(code, me, expiresAt);
-    return { url: `https://t.me/${username}?start=${code}`, expiresAt };
+    return { url, expiresAt };
   }
 
   // ---- incoming messages ----
@@ -194,14 +269,18 @@ export function createTelegram(d: Deps, token: string, fetcher: TelegramFetch = 
     const chat = m.chat.id;
     const text = m.text?.trim() ?? "";
     const start = /^\/start(?:@\w+)?\s+([\w-]{1,64})$/.exec(text);
+    const feed = /^\/newtasks(?:@\w+)?(\s+off)?$/.exec(text);
     let answer = HELP;
-    if (start) {
+    if (start?.[1] === "newtasks") answer = subscribe(chat);
+    else if (start) {
       const wallet = redeem(start[1]!, chat);
       answer = wallet ? linkedText(wallet) : BAD_CODE;
-    }
-    else if (/^\/stop(?:@\w+)?$/.test(text)) answer = unlinkChat(chat) ? STOPPED : NOT_LINKED;
+    } else if (feed) {
+      if (!feed[1]) answer = subscribe(chat);
+      else answer = unsubscribe(chat) ? UNSUBSCRIBED : NOT_LINKED;
+    } else if (/^\/stop(?:@\w+)?$/.test(text)) answer = forget(chat) ? STOPPED : NOT_LINKED;
     const r = await send(chat, answer, signal);
-    if (!r.ok && r.code === 403) unlinkChat(chat);
+    if (!r.ok && r.code === 403) forget(chat);
   }
 
   let offset = 0;
@@ -221,6 +300,8 @@ export function createTelegram(d: Deps, token: string, fetcher: TelegramFetch = 
 
   /** Long polling until `signal` aborts; failures back off up to a minute. */
   async function run(signal: AbortSignal): Promise<void> {
+    const menu = await call("setMyCommands", { commands: COMMANDS }, signal);
+    if (!menu.ok && !signal.aborted) log(`setMyCommands failed: ${menu.error}`);
     let backoff = 1000;
     while (!signal.aborted) {
       let ok = false;
@@ -265,7 +346,7 @@ export function createTelegram(d: Deps, token: string, fetcher: TelegramFetch = 
       const r = await send(to.chat_id, text, signal);
       if (r.ok) done(e.id);
       else if (signal.aborted) return; // cut off by shutdown: not an attempt
-      else if (r.code === 403) unlinkChat(to.chat_id); // the user blocked the bot
+      else if (r.code === 403) forget(to.chat_id); // the user blocked the bot
       else if (r.code === 429) {
         quietUntil = d.now() + (r.retryAfter ?? 60);
         return;
@@ -288,9 +369,10 @@ export function createTelegram(d: Deps, token: string, fetcher: TelegramFetch = 
     },
     link,
     unlink,
+    botUrl,
     poll,
     run,
     /** Sends what is due; a pass already running is joined, never doubled. */
-    flush: (signal: AbortSignal): Promise<void> => (flushing ??= deliver(signal).finally(() => (flushing = null))),
+    flush: (signal: AbortSignal): Promise<void> => (flushing ??= deliver(signal).then(() => announce(signal)).finally(() => (flushing = null))),
   };
 }

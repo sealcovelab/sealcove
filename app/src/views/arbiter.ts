@@ -42,23 +42,21 @@ export const arbiterView: View = (_p, ctx) => {
       return replace(consoleSlot, h("p.panel.home-clear", icon("scale"), `The console is only shown to the arbiter wallet (${shortAddr(c.arbiter)}). You are signed in as ${shortAddr(state.session)}.`));
     replace(consoleSlot, keysPanel(ctx), casesPanel(ctx));
   };
+  const head = pageHead("Trust · public", ["The ", h("em", "arbiter")], "Who settles a disputed milestone, what that person can and cannot do, and how to check it against the chain. The console for the arbiter's own wallet comes first when you are signed in with it, and is at the bottom otherwise.");
+  const consoleSection = h("section.arb-console-wrap", { "aria-labelledby": "arb-console" }, h("h2.group-title", { id: "arb-console" }, "Arbiter console"), consoleSlot);
+  const page = h("div.page.arbiter-page", head, nudge, whoPanel(ctx), h("div.arb-grid", powersPanel(), recordPanel(ctx)), verifyPanel(ctx));
   const paint = () => {
     replace(nudge, arbiterKeysCard());
     paintConsole();
+    // the arbiter came to rule, not to read about the role: do not bury the cases under the public explanation
+    if (sameAddr(state.session, cfg().arbiter)) head.after(consoleSection);
+    else page.append(consoleSection);
   };
   ctx.onState((changed) => {
     if (changed.includes("session") || changed.includes("config")) paint();
   });
   paint();
-  return h(
-    "div.page.arbiter-page",
-    pageHead("Trust · public", ["The ", h("em", "arbiter")], "Who settles a disputed milestone, what that person can and cannot do, and how to check it against the chain. The console for the arbiter's own wallet is at the bottom."),
-    nudge,
-    whoPanel(ctx),
-    h("div.arb-grid", powersPanel(), recordPanel(ctx)),
-    verifyPanel(ctx),
-    h("section.arb-console-wrap", { "aria-labelledby": "arb-console" }, h("h2.group-title", { id: "arb-console" }, "Arbiter console"), consoleSlot),
-  );
+  return page;
 };
 
 /* ───────────── public: who, powers, record, verify ───────────── */
