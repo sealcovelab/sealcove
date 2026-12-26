@@ -4,8 +4,8 @@
  * delivery, claim after the review window, and (as the arbiter wallet) resolve disputes.
  * The wallet key is read from SEALCOVE_KEY_FILE or SEALCOVE_PRIVATE_KEY only — never from tool arguments —
  * and is scrubbed from every tool output. Actions that move money or open a dispute take two calls (summary, then confirmId).
+ * With a subcommand (`init`, `verify`, `test`) it is a command line tool instead: see `cli.ts`.
  */
-import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
@@ -39,23 +39,16 @@ import {
   parseRecoveryCode,
 } from "@sealcove/core";
 import { SealCoveClient, type DisputeEvidence } from "@sealcove/sdk";
+import { isSubcommand, runSubcommand } from "./cli.ts";
 import { createConfirmations, type Pending } from "./confirm.ts";
+import { loadKey, loadRecoveryCode, serverUrl } from "./env.ts";
 import { fileKeyPins } from "./pins.ts";
 import { UNTRUSTED_HINT, UNTRUSTED_NOTICE, hasUntrusted, untrusted, untrustedOpt } from "./untrusted.ts";
 
-const VERSION = "0.5.0";
+const VERSION = "0.6.0";
 const TOOL_COUNT = 31;
 
 // ------------------------------------------------------------------ env
-
-function loadKey(): Hex {
-  const file = process.env.SEALCOVE_KEY_FILE;
-  const raw = file ? readFileSync(file, "utf8") : process.env.SEALCOVE_PRIVATE_KEY;
-  if (!raw) throw new Error("set SEALCOVE_KEY_FILE (path to a file holding the private key) or SEALCOVE_PRIVATE_KEY");
-  const hex = raw.trim().replace(/^0x/i, "");
-  if (!/^[0-9a-fA-F]{64}$/.test(hex)) throw new Error("the SeaLCove private key must be 32 bytes of hex");
-  return `0x${hex.toLowerCase()}`;
-}
 
 function loadMaxLock(): string {
   const v = normUsdg(process.env.SEALCOVE_MAX_LOCK?.trim() || "5");
@@ -72,10 +65,12 @@ function optAddress(name: string): Address | undefined {
   return getAddress(v);
 }
 
-/** The optional second secret of the sealing keys, from a file like the wallet key. */
-function loadRecoveryCode(): string | undefined {
-  const file = process.env.SEALCOVE_RECOVERY_CODE_FILE?.trim();
-  return file ? readFileSync(file, "utf8").trim() : undefined;
+const subcommand = process.argv[2];
+if (isSubcommand(subcommand)) {
+  const code = await runSubcommand(subcommand, process.argv.slice(3));
+  // exit only once the report is out: a piped stdout may still be draining
+  await new Promise((done) => process.stdout.write("", done));
+  process.exit(code);
 }
 
 if (process.argv.includes("--new-recovery-code")) {
@@ -86,7 +81,7 @@ if (process.argv.includes("--new-recovery-code")) {
 const privateKey = loadKey();
 const recoveryCode = loadRecoveryCode();
 const account = privateKeyToAccount(privateKey);
-const baseUrl = process.env.SEALCOVE_URL?.trim() || "http://localhost:8787";
+const baseUrl = serverUrl();
 const rpcUrl = process.env.SEALCOVE_RPC_URL?.trim() || undefined;
 const maxLockUsdg = loadMaxLock();
 const pinnedEscrow = optAddress("SEALCOVE_ESCROW");

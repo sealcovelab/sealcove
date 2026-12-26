@@ -19,6 +19,9 @@ import { isSealed, openSecret, sealSecret } from "./secretbox.ts";
  * delivers what is due. Events that report something that happened are queued only when newer than the registration, and
  * never older than LOOKBACK_SECONDS. Reminders (review_ending, claimable, refundable, ruling_due, deadline_near) are
  * different: they report a state that still needs someone to act, so they are queued for as long as that state holds.
+ *
+ * The outbox has a second channel, Telegram (telegram.ts): rows for a wallet with a linked chat are marked `telegram` and
+ * sent from there, with their own retry state.
  */
 
 export const EVENT_TYPES = [
@@ -47,8 +50,8 @@ const DEADLINE_LEAD_MAX = 6 * 3600; // deadline_near, likewise
 const RULING_LEAD = 86400; // ruling_due fires this long before the arbiter's ruling window closes
 const SECRET_OVERLAP_SECONDS = 86400; // a rotated-out secret keeps signing next to the new one for this long
 const LOOKBACK_SECONDS = 7 * 86400;
-const RETRY_DELAYS = [60, 300, 1800, 7200, 43200]; // seconds after attempt 1..5; the 6th failure gives up
-const MAX_ATTEMPTS = RETRY_DELAYS.length + 1;
+export const RETRY_DELAYS = [60, 300, 1800, 7200, 43200]; // seconds after attempt 1..5; the 6th failure gives up
+export const MAX_ATTEMPTS = RETRY_DELAYS.length + 1;
 const DEACTIVATE_AFTER_FAILED_EVENTS = 10;
 const BATCH = 120;
 const PER_ENDPOINT_PER_PASS = 10; // one wallet's backlog never starves the others
@@ -340,12 +343,17 @@ export async function setWebhook(d: Deps, me: Address, body: Record<string, unkn
 }
 
 /**
- * Takes the caller's queued rows away from the webhook sender: a wallet that also reads the feed keeps them as feed-only
- * rows, any other wallet's are deleted. `pendingOnly` leaves what was delivered alone.
+ * Takes the caller's queued rows away from the webhook sender: a wallet that also reads the feed or has Telegram linked
+ * keeps them as rows of those, any other wallet's are deleted. `pendingOnly` leaves what was delivered alone.
  */
 function detachWebhookRows(d: Deps, me: string, pendingOnly: boolean): void {
   const scope = pendingOnly ? "AND delivered_at IS NULL" : "";
-  d.db.query(`DELETE FROM notify_events WHERE address = ?1 ${scope} AND NOT EXISTS (SELECT 1 FROM event_feeds WHERE address = ?1)`).run(me);
+  d.db
+    .query(
+      `DELETE FROM notify_events WHERE address = ?1 ${scope}
+         AND NOT EXISTS (SELECT 1 FROM event_feeds WHERE address = ?1) AND NOT EXISTS (SELECT 1 FROM telegram_links WHERE address = ?1)`,
+    )
+    .run(me);
   d.db.query(`UPDATE notify_events SET webhook = 0 WHERE address = ?1 ${scope}`).run(me);
 }
 
@@ -355,7 +363,7 @@ export function deleteWebhook(d: Deps, me: Address): Record<string, unknown> {
   return { ok: true, removed: r.changes > 0 };
 }
 
-interface EventRow {
+export interface EventRow {
   id: number;
   address: string;
   type: string;
@@ -407,8 +415,8 @@ function txFor(type: string, m: MilestoneFacts): string | null {
   }
 }
 
-/** The event as a webhook body and a feed entry carry it: one shape, built here only. */
-function envelope(d: Deps, e: EventRow) {
+/** The event as a webhook body and a feed entry carry it (a Telegram message is written from it): one shape, built here only. */
+export function envelope(d: Deps, e: EventRow) {
   const task = d.db
     .query<{ summary: string; state: string; deadline_at: number | null }, [string]>("SELECT summary, state, deadline_at FROM tasks WHERE id = ?")
     .get(e.task_id);
@@ -514,18 +522,21 @@ export async function testWebhook(d: Deps, me: Address, send: Sender): Promise<R
 
 // ---- outbox: read the rows into events ----
 
-const INSERT_EVENT = "INSERT INTO notify_events (address, type, task_id, idx, ref, occurred_at, next_at, webhook)";
+const INSERT_EVENT = "INSERT INTO notify_events (address, type, task_id, idx, ref, occurred_at, next_at, webhook, telegram)";
 /**
- * Every row is queued once (the unique key); when the webhook also wants a row the feed queued first, the row is handed
- * to the webhook sender. A row the webhook does not want stays feed-only, and is never touched by the sender.
+ * Every row is queued once (the unique key); when another channel also wants a row, it is added to the row: the webhook
+ * sender takes the rows marked `webhook`, the Telegram sender those marked `telegram`, the feed reads them all.
  */
-const QUEUED_ONCE = "ON CONFLICT (address, type, task_id, idx, ref) DO UPDATE SET webhook = 1 WHERE webhook = 0 AND excluded.webhook = 1";
+const QUEUED_ONCE = `ON CONFLICT (address, type, task_id, idx, ref) DO UPDATE SET webhook = MAX(webhook, excluded.webhook), telegram = MAX(telegram, excluded.telegram)
+  WHERE webhook < excluded.webhook OR telegram < excluded.telegram`;
 /**
- * Who events are queued for (alias `w`): each active webhook (`hook` 1, its registration time and event choice) and each
- * wallet on the feed (`hook` 0, every event type, from its first call). A wallet with both appears twice.
+ * Who events are queued for (alias `w`): each active webhook (`hook` 1, its registration time and event choice), each
+ * wallet on the feed (every event type, from its first call) and each wallet with a Telegram chat (`tg` 1, every event
+ * type, from the link). A wallet with several appears once for each.
  */
-const RECIPIENTS = `(SELECT address, created_at, events, 1 AS hook FROM webhooks WHERE active = 1
-  UNION ALL SELECT address, created_at, NULL, 0 FROM event_feeds)`;
+const RECIPIENTS = `(SELECT address, created_at, events, 1 AS hook, 0 AS tg FROM webhooks WHERE active = 1
+  UNION ALL SELECT address, created_at, NULL, 0, 0 FROM event_feeds
+  UNION ALL SELECT address, created_at, NULL, 0, 1 FROM telegram_links)`;
 /** Matches the recipient (alias `w`) only when it subscribed to this event type. */
 const subscribes = (type: EventType): string => `(w.events IS NULL OR instr(w.events, '"${type}"') > 0)`;
 /** When review_ending fires for a delivered milestone: REVIEW_LEAD_MAX before the window closes, a quarter of a short one. */
@@ -547,7 +558,7 @@ export function queueEvents(d: Deps): number {
   // A worker asked for a task: tell the requester.
   n += run(
     `${INSERT_EVENT}
-     SELECT t.requester, 'request.received', r.task_id, -1, r.worker, r.created_at, r.created_at, w.hook
+     SELECT t.requester, 'request.received', r.task_id, -1, r.worker, r.created_at, r.created_at, w.hook, w.tg
      FROM requests r JOIN tasks t ON t.id = r.task_id JOIN ${RECIPIENTS} w ON w.address = t.requester
      WHERE r.created_at >= MAX(?1, w.created_at) AND ${subscribes("request.received")}`,
     since,
@@ -555,7 +566,7 @@ export function queueEvents(d: Deps): number {
   // The requester approved this worker.
   n += run(
     `${INSERT_EVENT}
-     SELECT t.worker, 'task.approved', t.id, -1, t.worker, t.approved_at, t.approved_at, w.hook
+     SELECT t.worker, 'task.approved', t.id, -1, t.worker, t.approved_at, t.approved_at, w.hook, w.tg
      FROM tasks t JOIN ${RECIPIENTS} w ON w.address = t.worker
      WHERE t.worker IS NOT NULL AND t.approved_at IS NOT NULL AND t.approved_at >= MAX(?1, w.created_at) AND ${subscribes("task.approved")}`,
     since,
@@ -563,7 +574,7 @@ export function queueEvents(d: Deps): number {
   // Funds locked: the worker can start.
   n += run(
     `${INSERT_EVENT}
-     SELECT t.worker, 'milestone.locked', m.task_id, m.idx, COALESCE(m.agreement_id, ''), m.locked_at, m.locked_at, w.hook
+     SELECT t.worker, 'milestone.locked', m.task_id, m.idx, COALESCE(m.agreement_id, ''), m.locked_at, m.locked_at, w.hook, w.tg
      FROM milestones m JOIN tasks t ON t.id = m.task_id JOIN ${RECIPIENTS} w ON w.address = t.worker
      WHERE t.worker IS NOT NULL AND m.locked_at IS NOT NULL AND m.locked_at >= MAX(?1, w.created_at) AND ${subscribes("milestone.locked")}`,
     since,
@@ -571,7 +582,7 @@ export function queueEvents(d: Deps): number {
   // A delivery arrived: tell the requester (one event per receipt, so a redelivery notifies again).
   n += run(
     `${INSERT_EVENT}
-     SELECT t.requester, 'milestone.delivered', m.task_id, m.idx, COALESCE(m.receipt_hash, ''), m.delivered_at, m.delivered_at, w.hook
+     SELECT t.requester, 'milestone.delivered', m.task_id, m.idx, COALESCE(m.receipt_hash, ''), m.delivered_at, m.delivered_at, w.hook, w.tg
      FROM milestones m JOIN tasks t ON t.id = m.task_id JOIN ${RECIPIENTS} w ON w.address = t.requester
      WHERE m.delivered_at IS NOT NULL AND m.delivered_at >= MAX(?1, w.created_at) AND ${subscribes("milestone.delivered")}`,
     since,
@@ -579,7 +590,7 @@ export function queueEvents(d: Deps): number {
   // The requester asked for changes: tell the worker.
   n += run(
     `${INSERT_EVENT}
-     SELECT t.worker, 'milestone.revision_requested', r.task_id, r.idx, r.hash, r.created_at, r.created_at, w.hook
+     SELECT t.worker, 'milestone.revision_requested', r.task_id, r.idx, r.hash, r.created_at, r.created_at, w.hook, w.tg
      FROM revisions r JOIN tasks t ON t.id = r.task_id JOIN ${RECIPIENTS} w ON w.address = t.worker
      WHERE t.worker IS NOT NULL AND r.created_at >= MAX(?1, w.created_at) AND ${subscribes("milestone.revision_requested")}`,
     since,
@@ -587,7 +598,7 @@ export function queueEvents(d: Deps): number {
   // Paid in full: the worker.
   n += run(
     `${INSERT_EVENT}
-     SELECT t.worker, 'milestone.released', m.task_id, m.idx, '', m.released_at, m.released_at, w.hook
+     SELECT t.worker, 'milestone.released', m.task_id, m.idx, '', m.released_at, m.released_at, w.hook, w.tg
      FROM milestones m JOIN tasks t ON t.id = m.task_id JOIN ${RECIPIENTS} w ON w.address = t.worker
      WHERE t.worker IS NOT NULL AND m.status = 'released' AND m.released_at >= MAX(?1, w.created_at) AND ${subscribes("milestone.released")}`,
     since,
@@ -596,21 +607,21 @@ export function queueEvents(d: Deps): number {
   for (const who of ["t.requester", "t.worker"]) {
     n += run(
       `${INSERT_EVENT}
-       SELECT ${who}, 'milestone.refunded', m.task_id, m.idx, '', m.refunded_at, m.refunded_at, w.hook
+       SELECT ${who}, 'milestone.refunded', m.task_id, m.idx, '', m.refunded_at, m.refunded_at, w.hook, w.tg
        FROM milestones m JOIN tasks t ON t.id = m.task_id JOIN ${RECIPIENTS} w ON w.address = ${who}
        WHERE ${who} IS NOT NULL AND m.status = 'refunded' AND m.refunded_at >= MAX(?1, w.created_at) AND ${subscribes("milestone.refunded")}`,
       since,
     );
     n += run(
       `${INSERT_EVENT}
-       SELECT ${who}, 'milestone.split', m.task_id, m.idx, '', m.split_at, m.split_at, w.hook
+       SELECT ${who}, 'milestone.split', m.task_id, m.idx, '', m.split_at, m.split_at, w.hook, w.tg
        FROM milestones m JOIN tasks t ON t.id = m.task_id JOIN ${RECIPIENTS} w ON w.address = ${who}
        WHERE ${who} IS NOT NULL AND m.status = 'split' AND m.split_at >= MAX(?1, w.created_at) AND ${subscribes("milestone.split")}`,
       since,
     );
     n += run(
       `${INSERT_EVENT}
-       SELECT ${who}, 'milestone.disputed', m.task_id, m.idx, '', m.disputed_at, m.disputed_at, w.hook
+       SELECT ${who}, 'milestone.disputed', m.task_id, m.idx, '', m.disputed_at, m.disputed_at, w.hook, w.tg
        FROM milestones m JOIN tasks t ON t.id = m.task_id JOIN ${RECIPIENTS} w ON w.address = ${who}
        WHERE ${who} IS NOT NULL AND m.disputed_at IS NOT NULL AND m.disputed_at >= MAX(?1, w.created_at) AND ${subscribes("milestone.disputed")}`,
       since,
@@ -619,7 +630,7 @@ export function queueEvents(d: Deps): number {
   // A dispute opened: the arbiter hears through its own wallet's webhook.
   n += run(
     `${INSERT_EVENT}
-     SELECT m.arbiter, 'milestone.disputed', m.task_id, m.idx, '', m.disputed_at, m.disputed_at, w.hook
+     SELECT m.arbiter, 'milestone.disputed', m.task_id, m.idx, '', m.disputed_at, m.disputed_at, w.hook, w.tg
      FROM milestones m JOIN ${RECIPIENTS} w ON w.address = m.arbiter
      WHERE m.arbiter IS NOT NULL AND m.disputed_at IS NOT NULL AND m.disputed_at >= MAX(?1, w.created_at) AND ${subscribes("milestone.disputed")}`,
     since,
@@ -629,7 +640,7 @@ export function queueEvents(d: Deps): number {
   // The review window is about to close and the requester has not released or disputed (?1 = now).
   n += run(
     `${INSERT_EVENT}
-     SELECT t.requester, 'milestone.review_ending', m.task_id, m.idx, COALESCE(m.receipt_hash, ''), ${REVIEW_ENDING_AT}, ${REVIEW_ENDING_AT}, w.hook
+     SELECT t.requester, 'milestone.review_ending', m.task_id, m.idx, COALESCE(m.receipt_hash, ''), ${REVIEW_ENDING_AT}, ${REVIEW_ENDING_AT}, w.hook, w.tg
      FROM milestones m JOIN tasks t ON t.id = m.task_id JOIN ${RECIPIENTS} w ON w.address = t.requester
      WHERE m.status = 'delivered' AND m.review_ends_at > ?1 AND ${REVIEW_ENDING_AT} <= ?1 AND ${subscribes("milestone.review_ending")}`,
     now,
@@ -637,7 +648,7 @@ export function queueEvents(d: Deps): number {
   // The review window closed on a delivered milestone: the worker can claim it (?1 = now, ?2 = since).
   n += run(
     `${INSERT_EVENT}
-     SELECT t.worker, 'milestone.claimable', m.task_id, m.idx, COALESCE(m.receipt_hash, ''), m.review_ends_at, m.review_ends_at, w.hook
+     SELECT t.worker, 'milestone.claimable', m.task_id, m.idx, COALESCE(m.receipt_hash, ''), m.review_ends_at, m.review_ends_at, w.hook, w.tg
      FROM milestones m JOIN tasks t ON t.id = m.task_id JOIN ${RECIPIENTS} w ON w.address = t.worker
      WHERE t.worker IS NOT NULL AND m.status = 'delivered' AND m.review_ends_at <= ?1 AND m.review_ends_at >= ?2 AND ${subscribes("milestone.claimable")}`,
     now,
@@ -646,7 +657,7 @@ export function queueEvents(d: Deps): number {
   // The deadline passed with funds locked and nothing delivered: the requester can refund (?1 = now, ?2 = since).
   n += run(
     `${INSERT_EVENT}
-     SELECT t.requester, 'milestone.refundable', m.task_id, m.idx, '', t.deadline_at, t.deadline_at, w.hook
+     SELECT t.requester, 'milestone.refundable', m.task_id, m.idx, '', t.deadline_at, t.deadline_at, w.hook, w.tg
      FROM milestones m JOIN tasks t ON t.id = m.task_id JOIN ${RECIPIENTS} w ON w.address = t.requester
      WHERE m.status = 'locked' AND t.deadline_at <= ?1 AND t.deadline_at >= ?2 AND ${subscribes("milestone.refundable")}`,
     now,
@@ -655,7 +666,7 @@ export function queueEvents(d: Deps): number {
   // The arbiter's ruling window closes within RULING_LEAD (after it only the default split is left) (?1 = now).
   n += run(
     `${INSERT_EVENT}
-     SELECT m.arbiter, 'milestone.ruling_due', m.task_id, m.idx, '', ${RULING_ENDS_AT} - ${RULING_LEAD}, ${RULING_ENDS_AT} - ${RULING_LEAD}, w.hook
+     SELECT m.arbiter, 'milestone.ruling_due', m.task_id, m.idx, '', ${RULING_ENDS_AT} - ${RULING_LEAD}, ${RULING_ENDS_AT} - ${RULING_LEAD}, w.hook, w.tg
      FROM milestones m JOIN ${RECIPIENTS} w ON w.address = m.arbiter
      WHERE m.status = 'disputed' AND m.arbiter IS NOT NULL AND ${RULING_ENDS_AT} > ?1 AND ${RULING_ENDS_AT} - ${RULING_LEAD} <= ?1 AND ${subscribes("milestone.ruling_due")}`,
     now,
@@ -663,7 +674,7 @@ export function queueEvents(d: Deps): number {
   // Funds are locked and the deadline is near: the worker (?1 = now). The lead is a quarter of the task's window, at most DEADLINE_LEAD_MAX.
   n += run(
     `${INSERT_EVENT}
-     SELECT t.worker, 'task.deadline_near', t.id, -1, '', t.deadline_at - MIN(${DEADLINE_LEAD_MAX}, t.deadline_hours * 900), t.deadline_at - MIN(${DEADLINE_LEAD_MAX}, t.deadline_hours * 900), w.hook
+     SELECT t.worker, 'task.deadline_near', t.id, -1, '', t.deadline_at - MIN(${DEADLINE_LEAD_MAX}, t.deadline_hours * 900), t.deadline_at - MIN(${DEADLINE_LEAD_MAX}, t.deadline_hours * 900), w.hook, w.tg
      FROM tasks t JOIN ${RECIPIENTS} w ON w.address = t.worker
      WHERE t.worker IS NOT NULL AND t.deadline_at > ?1 AND t.deadline_at - MIN(${DEADLINE_LEAD_MAX}, t.deadline_hours * 900) <= ?1
        AND EXISTS (SELECT 1 FROM milestones m WHERE m.task_id = t.id AND m.status = 'locked') AND ${subscribes("task.deadline_near")}`,
@@ -671,11 +682,15 @@ export function queueEvents(d: Deps): number {
   );
 
   // Housekeeping: delivered or abandoned events are kept 30 days for the sender's own debugging, then dropped. A feed
-  // nobody has read for 30 days is dropped with the feed-only rows it had; other feed-only rows go after 30 days.
+  // nobody has read for 30 days is dropped with the feed-only rows it had; other rows the webhook does not send go after
+  // 30 days (a linked Telegram chat keeps them that long, so a reminder is not queued, and sent, twice).
   d.db.query("DELETE FROM notify_events WHERE (delivered_at IS NOT NULL OR failed_at IS NOT NULL) AND occurred_at < ?").run(now - 30 * 86400);
   d.db.query("DELETE FROM event_feeds WHERE last_read_at < ?").run(now - FEED_IDLE_SECONDS);
   d.db
-    .query("DELETE FROM notify_events WHERE webhook = 0 AND (occurred_at < ?1 OR address NOT IN (SELECT address FROM event_feeds))")
+    .query(
+      `DELETE FROM notify_events WHERE webhook = 0 AND (occurred_at < ?1
+         OR (address NOT IN (SELECT address FROM event_feeds) AND address NOT IN (SELECT address FROM telegram_links)))`,
+    )
     .run(now - 30 * 86400);
   return n;
 }
@@ -841,7 +856,7 @@ function intParam(url: URL, name: string, fallback: number, min: number, max: nu
 }
 
 /** Sleeps `ms`, or until `signal` aborts, whichever is first. */
-function pause(ms: number, signal: AbortSignal): Promise<void> {
+export function pause(ms: number, signal: AbortSignal): Promise<void> {
   const { promise, resolve } = Promise.withResolvers<void>();
   const done = (): void => {
     clearTimeout(timer);
@@ -884,12 +899,14 @@ export async function pullEvents(d: Deps, me: Address, url: URL, signal: AbortSi
 
 /**
  * One pass over the outbox: queue what the rows say happened, send what is due. Never throws: a notification problem must
- * not stall chain sync. Does nothing, and costs one query, while no webhook is switched on and nobody uses the feed.
+ * not stall chain sync. Does nothing, and costs one query, while no webhook is switched on, nobody uses the feed and no
+ * Telegram chat is linked. `queued` starts the other channel's sender: it is not waited for.
  */
-export async function notifySweep(d: Deps, send: Sender): Promise<void> {
+export async function notifySweep(d: Deps, send: Sender, queued?: () => void): Promise<void> {
   try {
-    if (!d.db.query("SELECT 1 FROM webhooks WHERE active = 1 UNION ALL SELECT 1 FROM event_feeds LIMIT 1").get()) return;
+    if (!d.db.query("SELECT 1 FROM webhooks WHERE active = 1 UNION ALL SELECT 1 FROM event_feeds UNION ALL SELECT 1 FROM telegram_links LIMIT 1").get()) return;
     queueEvents(d);
+    queued?.();
     await deliverDue(d, send);
   } catch (err) {
     console.error(`[api] notify sweep failed: ${err instanceof Error ? err.message : String(err)}`);

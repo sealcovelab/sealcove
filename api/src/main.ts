@@ -53,7 +53,8 @@ if (import.meta.main) {
   console.log(
     `SeaLCove API on ${server.url} · chain ${s.config.chainId} · escrow ${s.config.escrow} · relayer ${chain.relayer} · ` +
       `arbiter ${s.config.arbiter} · verifier ${s.config.verifier ?? "none (auto-release off)"} · ` +
-      `reputation ${s.config.reputation.enabled ? "on" : "off"} · token ${s.config.token ? `${s.config.token.symbol} ${s.config.token.address}` : "none (holder utility off)"} · public url ${s.config.publicUrl} · db ${s.dbPath}`,
+      `reputation ${s.config.reputation.enabled ? "on" : "off"} · token ${s.config.token ? `${s.config.token.symbol} ${s.config.token.address}` : "none (holder utility off)"} · ` +
+      `telegram alerts ${s.config.telegramBotToken ? "on" : "off"} · public url ${s.config.publicUrl} · db ${s.dbPath}`,
   );
 
   let timer: ReturnType<typeof setInterval> | undefined;
@@ -88,6 +89,7 @@ if (import.meta.main) {
   }
   ready = true;
   console.log("[api] escrow settings match; API ready");
+  app.startTelegram();
   // A TOKEN_ADDRESS that is not an ERC-20 would silently make everyone a non-holder: say so at boot (not fatal: the RPC may be flapping).
   if (s.config.token) {
     chain.tokenDecimals(s.config.token.address).catch((err) => console.error(`[api] TOKEN_ADDRESS ${s.config.token!.address} is not readable as an ERC-20: ${err instanceof Error ? err.message : String(err)}`));

@@ -13,6 +13,13 @@ export const USDG: { address: Hex; name: string; version: string; decimals: numb
   decimals: 6,
 };
 
+/** The live SeaLCove deployment on Robinhood Chain. Clients pin these from the package, never from a server's answer. */
+export const DEPLOYMENT = {
+  url: "https://sealcove.xyz",
+  escrow: "0x54B0707dFe33F398874190Cd4A69E159b714BEA1" as Hex,
+  arbiter: "0xA6C3B189987529Ca52272a4C1a76aF19319E3022" as Hex,
+};
+
 export const ERC8004 = {
   identityRegistry: "0x8004A169FB4a3325136EB29fA0ceB6D2e539a432" as Hex,
   reputationRegistry: "0x8004BAa17C55a88189AE136b182e5fdA19dE9b63" as Hex,

@@ -327,6 +327,8 @@ export interface AppConfig {
   drafter?: { modelHost: string; perDay: number; holderPerDay: number } | null;
   /** True when the server has the contract scanner. */
   scanner?: boolean;
+  /** True when the server sends Telegram alerts (`/api/telegram`). */
+  telegram?: boolean;
 }
 
 /** One entry of the weekly vote's ballot. */

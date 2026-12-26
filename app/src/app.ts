@@ -6,6 +6,7 @@ import { icon } from "./icons.ts";
 import { api, expireSession } from "./api.ts";
 import { cfg, isDevRpc, sameAddr, setState, state, subscribe } from "./state.ts";
 import { hasRecoveryCode, recoveryDialog } from "./recovery.ts";
+import { telegramDialog } from "./telegram.ts";
 import { ensureChain, refreshBalance, restoreWallet, sealingKeys, signIn, signOut, startDiscovery } from "./wallet.ts";
 import { actionBtn, confirmDialog, copyBtn, emptyState, errorMessage, errorState, modal, poll, startTicker, toast } from "./ui.ts";
 import { avatar } from "./components.ts";
@@ -95,7 +96,7 @@ export async function boot(): Promise<void> {
         h(
           "a.brand",
           { href: "/", "aria-label": "SeaLCove home" },
-          h("img", { src: "/assets/logo.svg?v=20261226-1126", alt: "", width: 32, height: 32, onerror: (e: Event) => ((e.target as HTMLElement).hidden = true) }),
+          h("img", { src: "/assets/logo.svg?v=20261226-1246", alt: "", width: 32, height: 32, onerror: (e: Event) => ((e.target as HTMLElement).hidden = true) }),
           h("span.wordmark", "SeaLCove"),
         ),
         h("nav.nav", { "aria-label": "Main" },
@@ -338,6 +339,14 @@ function renderWallet(slot: HTMLElement): void {
             ),
           ),
         ),
+        c.telegram
+          ? h(
+              "div.menu-row",
+              { role: "none", title: "Get a Telegram message when a task needs you. Telegram learns which wallet the chat belongs to." },
+              h("span", icon("link"), "Telegram alerts"),
+              item(h("button.link-btn", { type: "button", onclick: () => { closeMenu(slot); telegramDialog(); } }, "Manage")),
+            )
+          : null,
         pins ? h("div.menu-row", { role: "none" }, h("span", icon("shield"), "Escrow pinned"), item(h("button.link-btn", { type: "button", onclick: () => void forgetPins(slot) }, "Clear pin"))) : null,
         countKeyPins() > 0
           ? h("div.menu-row", { role: "none", title: "Keys this browser accepted for counterparties; a different key later is refused" }, h("span", icon("key"), `${countKeyPins()} counterparty key${countKeyPins() === 1 ? "" : "s"} pinned`), item(h("button.link-btn", { type: "button", onclick: () => void forgetKeyPins(slot) }, "Reset pinned keys")))

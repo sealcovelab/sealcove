@@ -30,6 +30,7 @@ import { renderMarkdown } from "../markdown.ts";
 import { keyBinding, requireSession, sealingKeys } from "../wallet.ts";
 import { checkBoxSize } from "../flows.ts";
 import { DRAFT_KIND, MAX_DRAFT_CHARS, parseDraft, type DraftLimits, type ImportedDraft } from "../draft-import.ts";
+import { issueApiUrl, issueDraft, issueFetchError, issueName, parseIssueParam, parseIssueRef, type IssueRef } from "../github-import.ts";
 import { go, type View } from "../router.ts";
 
 const SUMMARY_MIN = 10;
@@ -78,7 +79,7 @@ function draftIsDirty(): boolean {
   );
 }
 
-/** Replaces the draft with an imported one. A fresh salt: the draft file never carries one. */
+/** Replaces the draft with an imported one. A fresh salt: an import never carries one. */
 function applyImported(d: ImportedDraft): void {
   draft = {
     ...freshDraft(),
@@ -99,6 +100,8 @@ function applyImported(d: ImportedDraft): void {
 let importedNote: string | null = null;
 /** What was typed into the drafter, kept across re-renders. */
 let needText = "";
+/** The GitHub issue asked for, kept across re-renders until it has filled the form. */
+let issueText = "";
 
 const VERIFIERS: { kind: Draft["verifierKind"]; label: string; ref: string }[] = [
   { kind: "manual", label: "Manual review", ref: "What you will check by hand" },
@@ -160,13 +163,15 @@ export const postView: View = (_, ctx) => {
   const template = templates.find(t => t.key === key);
   // The contract scanner hands over the address it looked at.
   const contract = new URLSearchParams(location.hash.split("?")[1]).get("contract");
+  // A repository's "bounty" comment links here with the issue to import.
+  const github = new URLSearchParams(location.hash.split("?")[1]).get("github");
   const under = contract && /^0x[0-9a-fA-F]{40}$/.test(contract) ? `\n\nContract under review: ${contract} on Robinhood Chain (chain id 4663).` : "";
   const applyTemplate = (t: typeof templates[number]) => {
     draft = { ...freshDraft(), summary:t.summary, category:t.category, deadlineHours:"48",
       milestones:t.milestones.map(title => ({title, amount:""})), spec:t.spec + under,
       acceptance:t.acceptance, verifierRef:t.verifierRef };
   };
-  if (key !== null) history.replaceState(null, "", "#/post");
+  if (key !== null || github !== null) history.replaceState(null, "", "#/post");
   if (template) {
     const dirty = draftIsDirty();
     if (!dirty) applyTemplate(template);
@@ -723,11 +728,8 @@ export const postView: View = (_, ctx) => {
     importErrors.hidden = errs.length === 0;
     replace(importErrors, errs.length ? [h("p", icon("alert"), h("b", errs.length === 1 ? "This draft cannot be loaded:" : `This draft cannot be loaded (${errs.length} problems):`)), h("ul", errs.map((e) => h("li", e)))] : []);
   };
-  /** Fills the form from a draft's text, asking first when that would discard something typed. */
-  const fillFrom = async (text: string, showProblems: (errs: string[]) => void, note: (milestones: string) => string) => {
-    const result = parseDraft(text, importLimits);
-    if (!result.ok) return showProblems(result.errors);
-    showProblems([]);
+  /** Puts an imported draft in the form, asking first when that would discard something typed. */
+  const replaceDraft = async (next: ImportedDraft, note: string) => {
     if (draftIsDirty()) {
       const ok = await confirmDialog({
         title: "Replace this draft?",
@@ -735,12 +737,20 @@ export const postView: View = (_, ctx) => {
         danger: true,
         body: "This fills the form and discards what you have typed and any attachments. Cancel to keep your draft.",
       });
-      if (!ok || ctx.signal.aborted) return;
+      if (!ok || ctx.signal.aborted) return false;
     }
-    applyImported(result.draft);
-    const n = result.draft.milestones.length;
-    importedNote = note(`${n} milestone${n === 1 ? "" : "s"}`);
+    applyImported(next);
+    importedNote = note;
     window.dispatchEvent(new HashChangeEvent("hashchange"));
+    return true;
+  };
+  /** Fills the form from a draft's text. */
+  const fillFrom = async (text: string, showProblems: (errs: string[]) => void, note: (milestones: string) => string) => {
+    const result = parseDraft(text, importLimits);
+    if (!result.ok) return showProblems(result.errors);
+    showProblems([]);
+    const n = result.draft.milestones.length;
+    await replaceDraft(result.draft, note(`${n} milestone${n === 1 ? "" : "s"}`));
   };
   const runImport = () => fillFrom(importText.value, showImportErrors, (ms) => `Draft imported: ${ms}. Nothing was sent anywhere. Read every field before you seal and post.`);
 
@@ -817,6 +827,67 @@ export const postView: View = (_, ctx) => {
       importErrors,
     ),
   );
+
+  /* ── a public GitHub issue: fetched by this browser from GitHub, without a token ── */
+  const linked = github === null ? null : parseIssueParam(github);
+  if (github !== null) issueText = linked ? issueName(linked) : github;
+  const issueInput = h<HTMLInputElement>("input", {
+    id: "gh-issue",
+    value: issueText,
+    placeholder: "https://github.com/owner/repo/issues/123 or owner/repo#123",
+    autocomplete: "off",
+    spellcheck: false,
+    oninput: () => {
+      issueText = issueInput.value;
+    },
+  });
+  const issueError = inlineError();
+  const issueButton = h<HTMLButtonElement>("button.btn.btn-primary.btn-sm", { type: "submit" }, "Fill the form");
+  const importIssue = async (ref: IssueRef) => {
+    if (issueButton.disabled) return;
+    showError(issueError, "");
+    setBusy(issueButton, true, "Reading GitHub…");
+    try {
+      const res = await fetch(issueApiUrl(ref), { headers: { accept: "application/vnd.github+json" }, credentials: "omit", signal: ctx.signal }).catch(() => {
+        throw new Error("Could not reach GitHub from this browser. Check your connection and any content blocker, then try again.");
+      });
+      if (!res.ok) throw new Error(issueFetchError(ref, res.status, res.headers, Date.now()));
+      const result = issueDraft(ref, await res.json(), importLimits);
+      if (ctx.signal.aborted) return;
+      if (!result.ok) throw new Error(result.error);
+      const typed = issueText;
+      issueText = "";
+      const note = `Issue ${issueName(ref)} imported. Set the milestone amount and read every field before you seal and post.`;
+      if (!(await replaceDraft(result.draft, note))) issueText = typed;
+    } catch (err) {
+      if (!ctx.signal.aborted) showError(issueError, errorMessage(err));
+    } finally {
+      if (issueButton.isConnected) setBusy(issueButton, false);
+    }
+  };
+  const issuePanel = h(
+    "details.panel.import-panel",
+    { open: issueText !== "" },
+    h("summary", icon("download"), h("span.imp-title", "Import from a GitHub issue"), h("span.muted.small", "public repositories only")),
+    h(
+      "form.imp-body",
+      {
+        novalidate: true,
+        onsubmit: (e: Event) => {
+          e.preventDefault();
+          const ref = parseIssueRef(issueInput.value);
+          if (ref) void importIssue(ref);
+          else showError(issueError, "Enter an issue link like https://github.com/owner/repo/issues/123, or owner/repo#123.");
+        },
+      },
+      h("div.field", h("label", { for: "gh-issue" }, "Issue link"), issueInput),
+      h("p.muted", "Your browser reads the issue from GitHub; nothing is sent to SeaLCove until you seal and post. A public issue is already public: sealing hides only what you add to it. The title becomes the public summary."),
+      h("div.imp-actions", issueButton),
+      issueError,
+    ),
+  );
+  if (linked) void importIssue(linked);
+  else if (github !== null) showError(issueError, "This link does not name a GitHub issue. Paste the issue link here.");
 
   const submit = h<HTMLButtonElement>("button.btn.btn-primary.btn-lg", { type: "submit" }, icon("lock"), "Seal & post task");
   const form = h<HTMLFormElement>(
@@ -952,6 +1023,7 @@ export const postView: View = (_, ctx) => {
     pageHead("New task", ["Post a ", h("em", "sealed"), " task"], "Your summary, wallet, deadline and prices are public. Put private details in the sealed brief.",
       h("button.btn.btn-ghost.template-picker", {type:"button", onclick:openTemplates},icon("book"),"Use a template")),
     h("div.draft-note",icon("lock"),"Draft stays in this tab only. Refreshing clears it. Set your own milestone amounts before posting."),
+    issuePanel,
     drafterPanel,
     importPanel,
     importNote,

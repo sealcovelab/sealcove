@@ -46,6 +46,8 @@ export interface ServerConfig {
   drafter?: DrafterConfig | null;
   /** Unix socket of the `sealcove-scan` service (`SCANNER_SOCKET`); null or absent turns the contract scanner off. */
   scannerSocket?: string | null;
+  /** Bot token for Telegram alerts (`TELEGRAM_BOT_TOKEN`); null or absent turns them off. Never published or logged. */
+  telegramBotToken?: string | null;
   /** Where paid x402 calls pay (`X402_PAY_TO`) and their price; null or absent turns the paid routes off. */
   x402?: { payTo: Address; scanPrice: bigint } | null;
   limits: Limits;
@@ -257,6 +259,7 @@ export function settingsFromEnv(env: Record<string, string | undefined> = proces
           }
         : null,
       scannerSocket: env.SCANNER_SOCKET?.trim() || null,
+      telegramBotToken: env.TELEGRAM_BOT_TOKEN?.trim() || null,
       x402: x402FromEnv(env),
       limits: limitsFromEnv(env),
       siteDir: env.SITE_DIR || "site",

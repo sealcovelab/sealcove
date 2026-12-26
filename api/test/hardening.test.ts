@@ -190,7 +190,7 @@ describe("security headers", () => {
     const h = securityHeaders("https://rpc.example", true);
     expect(h["strict-transport-security"]).toBe("max-age=15552000");
     expect(h["content-security-policy"]).toContain("upgrade-insecure-requests");
-    expect(h["content-security-policy"]).toContain("connect-src 'self' https://rpc.example");
+    expect(h["content-security-policy"]).toContain("connect-src 'self' https://rpc.example https://api.github.com;");
     expect(h["content-security-policy"]).not.toMatch(/google|gstatic/);
     expect(h["strict-transport-security"]).not.toMatch(/preload|includeSubDomains/i);
   });

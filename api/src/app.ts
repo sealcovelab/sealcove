@@ -26,6 +26,7 @@ import { teamParam } from "./team.ts";
 import { createMetrics, prometheus } from "./metrics.ts";
 import type { Deps } from "./model.ts";
 import { deleteWebhook, getWebhook, listDeliveries, makeSender, notifySweep, pullEvents, redeliver, sealLegacySecrets, setWebhook, testWebhook, type Resolver, type Sender } from "./notify.ts";
+import { createTelegram, type TelegramFetch } from "./telegram.ts";
 import { createProof } from "./proof.ts";
 import { appConfig, createAgentReads, createStats, registrationFile } from "./public.ts";
 import { createReputationReads } from "./reputation-read.ts";
@@ -70,6 +71,8 @@ export interface AppOptions {
   chatModel?: ChatModel;
   /** Replaces the scanner's Sourcify, chain and analyzer calls (tests). */
   scanParts?: ScanParts;
+  /** Replaces the `fetch` the Telegram Bot API is called with (tests). */
+  telegramFetch?: TelegramFetch;
 }
 
 export interface App {
@@ -82,6 +85,10 @@ export interface App {
    * webhooks do not wait for the chain sweep; a pass already running is joined, never doubled.
    */
   notify(): Promise<void>;
+  /** Starts the Telegram bot's long polling, which `drain` stops. Does nothing without a bot token. */
+  startTelegram(): void;
+  /** One round of the bot's polling (tests); false without a bot or when Telegram did not answer. */
+  pollTelegram(): Promise<boolean>;
   /**
    * Freezes the weekly vote of every finished week. Cheap enough to run every few seconds, so balances are read right
    * after Monday 00:00 UTC, not when somebody next opens the page. Does nothing without a configured token.
@@ -198,8 +205,11 @@ export function createApp(o: AppOptions): App {
   }
 
   const webhookSend: Sender = o.webhookSender ?? makeSender(o.webhookResolver);
+  const telegram = d.config.telegramBotToken ? createTelegram(d, d.config.telegramBotToken, o.telegramFetch) : null;
+  // In the background: a slow or unreachable Telegram never holds up webhooks or the chain sweep.
+  const flushTelegram = telegram ? () => d.spawn(() => telegram.flush(shutdown.signal)) : undefined;
   let notifying: Promise<void> | null = null;
-  const notify = (): Promise<void> => (notifying ??= notifySweep(d, webhookSend).finally(() => (notifying = null)));
+  const notify = (): Promise<void> => (notifying ??= notifySweep(d, webhookSend, flushTelegram).finally(() => (notifying = null)));
   const routes: { method: string; re: RegExp; h: Handler; opts: RouteOptions }[] = [];
   const on = (method: string, pattern: string, h: Handler, opts: RouteOptions = {}) => {
     const re = new RegExp(`^${pattern.replace(/:[a-z]+/g, "([^/]+)")}$`);
@@ -365,6 +375,14 @@ export function createApp(o: AppOptions): App {
   on("GET", "/api/webhook/deliveries", (c) => json(listDeliveries(d, c.me!, c.url)), signedIn);
   on("POST", "/api/webhook/redeliver", async (c) => json(redeliver(d, c.me!, await body(c))), signedIn);
   on("POST", "/api/webhook/delete", (c) => json(deleteWebhook(d, c.me!)), signedIn);
+  // Telegram alerts: the same events, sent to a chat the wallet linked (see telegram.ts).
+  const alerts = () => {
+    if (!telegram) throw new HttpError(404, "Telegram alerts are not enabled on this server");
+    return telegram;
+  };
+  on("GET", "/api/telegram", (c) => json(alerts().status(c.me!), 200, { "cache-control": "no-store" }), signedIn);
+  on("POST", "/api/telegram/link", async (c) => json(await alerts().link(c.me!), 200, { "cache-control": "no-store" }), signedIn);
+  on("POST", "/api/telegram/unlink", (c) => json({ ok: true, removed: alerts().unlink(c.me!) }), signedIn);
   // The same events as a pull feed, for agents that cannot receive a webhook (see notify.ts `pullEvents`).
   on(
     "GET",
@@ -520,6 +538,10 @@ export function createApp(o: AppOptions): App {
       sweeperLastRun = d.now();
     },
     notify,
+    startTelegram() {
+      if (telegram) d.spawn(() => telegram.run(shutdown.signal));
+    },
+    pollTelegram: async () => (await telegram?.poll(shutdown.signal)) ?? false,
     async closeVotes() {
       inflight++;
       try {

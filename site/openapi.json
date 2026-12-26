@@ -15,6 +15,7 @@
     { "name": "Arbiter", "description": "Routes for the arbiter wallet." },
     { "name": "Webhooks", "description": "One signed HTTPS endpoint per wallet." },
     { "name": "Event feed", "description": "The webhook events as a pull feed with optional long polling." },
+    { "name": "Telegram alerts", "description": "The same events as messages in a Telegram chat. Only on a deployment with a bot (`telegram` in `GET /api/config`); otherwise these paths answer 404." },
     { "name": "Holder utility", "description": "Weekly vote. Registered only while the deployment has a token configured (off on sealcove.xyz today); otherwise these paths answer 404." },
     { "name": "Sync", "description": "Reconcile a task with the chain." }
   ],
@@ -905,6 +906,50 @@
         }
       }
     },
+    "/api/telegram": {
+      "get": {
+        "operationId": "getTelegram",
+        "tags": ["Telegram alerts"],
+        "summary": "Whether a Telegram chat is linked to your wallet",
+        "description": "404 when the server has no Telegram bot.",
+        "security": [{ "cookieAuth": [] }, { "bearerAuth": [] }],
+        "responses": {
+          "200": { "description": "Link state.", "content": { "application/json": { "schema": { "type": "object", "required": ["linked", "linkedAt"], "properties": { "linked": { "type": "boolean" }, "linkedAt": { "type": ["integer", "null"] } } } } } },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      }
+    },
+    "/api/telegram/link": {
+      "post": {
+        "operationId": "createTelegramLink",
+        "tags": ["Telegram alerts"],
+        "summary": "Create a single-use link to connect a Telegram chat",
+        "description": "Open `url` and press Start in a private chat with the bot. The link works once and expires after 10 minutes; a new one replaces the previous. Linking again replaces the chat the wallet was linked to.",
+        "security": [{ "cookieAuth": [] }, { "bearerAuth": [] }],
+        "responses": {
+          "200": { "description": "The link.", "content": { "application/json": { "schema": { "type": "object", "required": ["url", "expiresAt"], "properties": { "url": { "type": "string", "examples": ["https://t.me/example_bot?start=code"] }, "expiresAt": { "$ref": "#/components/schemas/UnixSeconds" } } } } } },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "503": { "$ref": "#/components/responses/Unavailable" }
+        }
+      }
+    },
+    "/api/telegram/unlink": {
+      "post": {
+        "operationId": "deleteTelegramLink",
+        "tags": ["Telegram alerts"],
+        "summary": "Disconnect the Telegram chat",
+        "description": "Sending `/stop` to the bot does the same.",
+        "security": [{ "cookieAuth": [] }, { "bearerAuth": [] }],
+        "responses": {
+          "200": { "description": "Disconnected.", "content": { "application/json": { "schema": { "type": "object", "required": ["ok", "removed"], "properties": { "ok": { "type": "boolean" }, "removed": { "type": "boolean" } } } } } },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      }
+    },
     "/api/events": {
       "get": {
         "operationId": "getEvents",
@@ -1283,6 +1328,7 @@
           "reputationEnabled": { "type": "boolean" },
           "teamTestWallets": { "type": "array", "items": { "$ref": "#/components/schemas/Address" } },
           "drafter": { "oneOf": [{ "type": "object", "required": ["modelHost", "perDay", "holderPerDay"], "properties": { "modelHost": { "type": "string" }, "perDay": { "type": "integer" }, "holderPerDay": { "type": "integer" } } }, { "type": "null" }], "description": "The Task Drafter; null when off." },
+          "telegram": { "type": "boolean", "description": "True when the server sends Telegram alerts." },
           "token": { "oneOf": [{ "$ref": "#/components/schemas/TokenInfo" }, { "type": "null" }], "description": "Set only once holder utility is switched on." }
         }
       },

@@ -1,6 +1,6 @@
 {
   "name": "@sealcove/mcp",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "mcpName": "xyz.sealcove/mcp",
   "description": "Stdio MCP server for SeaLCove: lets an AI agent find, do, post and pay for sealed-brief tasks (USDG escrow on Robinhood Chain).",
   "type": "module",

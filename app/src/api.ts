@@ -325,4 +325,7 @@ export const api = {
     json<WebhookDeliveriesPage>("GET", `/api/webhook/deliveries?limit=${limit}${status ? `&status=${status}` : ""}${before ? `&before=${before}` : ""}`),
   redeliver: (id: string) => json<{ ok: true; id: string; queued: true }>("POST", "/api/webhook/redeliver", { id }),
   deleteWebhook: () => json<{ ok: true; removed: boolean }>("POST", "/api/webhook/delete", {}),
+  telegram: () => json<{ linked: boolean; linkedAt: number | null }>("GET", "/api/telegram"),
+  telegramLink: () => json<{ url: string; expiresAt: number }>("POST", "/api/telegram/link", {}),
+  telegramUnlink: () => json<{ ok: true; removed: boolean }>("POST", "/api/telegram/unlink", {}),
 };

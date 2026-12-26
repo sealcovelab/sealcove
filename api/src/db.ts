@@ -375,6 +375,25 @@ const MIGRATIONS: string[] = [
     FOREIGN KEY (task_id, idx) REFERENCES milestones(task_id, idx)
   );
   `,
+  // 11: Telegram alerts (telegram.ts): one chat per wallet, single-use link codes, and the outbox's second channel
+  // (`telegram`, with its own retry state, apart from the webhook's).
+  `
+  CREATE TABLE telegram_links (
+    address    TEXT PRIMARY KEY,
+    chat_id    INTEGER NOT NULL,
+    created_at INTEGER NOT NULL
+  );
+  CREATE TABLE telegram_codes (
+    code       TEXT PRIMARY KEY,
+    address    TEXT NOT NULL,
+    expires_at INTEGER NOT NULL
+  );
+  ALTER TABLE notify_events ADD COLUMN telegram INTEGER NOT NULL DEFAULT 0 CHECK (telegram IN (0, 1));
+  ALTER TABLE notify_events ADD COLUMN tg_attempts INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE notify_events ADD COLUMN tg_next_at INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE notify_events ADD COLUMN tg_done_at INTEGER;
+  CREATE INDEX notify_telegram_due ON notify_events(tg_next_at) WHERE telegram = 1 AND tg_done_at IS NULL;
+  `,
 ];
 
 

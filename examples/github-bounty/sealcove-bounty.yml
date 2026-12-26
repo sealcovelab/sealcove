@@ -1,0 +1,38 @@
+# Copy to .github/workflows/sealcove-bounty.yml in a public repository.
+# Labelling an issue "bounty" comments a link that opens SeaLCove's Post page with the issue filled in.
+name: SeaLCove bounty link
+
+on:
+  issues:
+    types: [labeled]
+
+permissions:
+  issues: write
+
+concurrency: sealcove-bounty-${{ github.event.issue.number }}
+
+jobs:
+  comment:
+    # The Post page reads the issue without a token, so a private repository has nothing to link to.
+    if: github.event.label.name == 'bounty' && !github.event.repository.private
+    runs-on: ubuntu-latest
+    steps:
+      - name: Comment the posting link
+        # Only the repository name and the issue number reach the script, both through the environment:
+        # never put the issue's title or body into a run block.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          ISSUE: ${{ github.event.issue.number }}
+        run: |
+          marker='<!-- sealcove-bounty -->'
+          existing=$(gh api --paginate "repos/$REPO/issues/$ISSUE/comments" \
+            --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | contains(\"$marker\"))) | .id")
+          if [ -n "$existing" ]; then
+            echo "The link is already on this issue."
+            exit 0
+          fi
+          gh issue comment "$ISSUE" --repo "$REPO" --body "$marker
+          **Put a bounty on this issue:** [post it on SeaLCove](https://sealcove.xyz/app/#/post?github=$REPO/$ISSUE).
+
+          Whoever opens the link sets the amount and pays it from their own wallet into escrow. Nothing is posted or paid until they sign."
