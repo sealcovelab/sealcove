@@ -716,7 +716,41 @@ input.sr-only:focus-visible + .attach-list, .dropzone:focus-within { outline: 2p
 .delivery-group { display: flex; flex-direction: column; gap: 10px; }
 .delivery { padding: 16px; border-radius: var(--r-md); border: 1px solid var(--line); background: var(--row-fill); display: flex; flex-direction: column; gap: 12px; }
 .delivery.match { border-color: rgba(186,186,186, 0.3); }
+.agent-badge { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }
+.recovery, .recovery-entry { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; }
+.recovery-code { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.recovery-code code { font: 500 13px/1.7 var(--font-mono); overflow-wrap: anywhere; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-sm); width: 100%; user-select: all; }
+.recovery-entry, .recovery-entry .field { width: 100%; }
+.recovery-entry input { font-family: var(--font-mono); }
+.recovery summary { cursor: pointer; }
+.recovery details { width: 100%; }
+.revision { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; width: 100%; }
+.revision summary { cursor: pointer; font-size: 14px; }
+.revision textarea { width: 100%; }
+.revision blockquote { white-space: pre-wrap; overflow-wrap: anywhere; }
+details.revision:not([open]) > :not(summary) { display: none; }
+.scan-form { display: flex; flex-direction: row; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
+.scan-form .field { flex: 1 1 340px; }
+.scan-form .field input { font-family: var(--font-mono); }
+.scan-form .field-error { flex-basis: 100%; }
+.scan-report { display: flex; flex-direction: column; gap: 16px; }
+.scan-facts { list-style: none; display: flex; flex-direction: column; gap: 10px; }
+.scan-facts li { display: grid; grid-template-columns: 150px 1fr; gap: 12px; font-size: 14px; }
+.scan-powers { display: flex; flex-wrap: wrap; gap: 6px; }
+.scan-powers code { font: 450 12px/1.6 var(--font-mono); padding: 2px 8px; border: 1px solid var(--line); border-radius: var(--r-sm); overflow-wrap: anywhere; }
+.scan-findings { display: flex; flex-direction: column; gap: 8px; }
+.scan-findings details { border: 1px solid var(--line); border-radius: var(--r-md); padding: 10px 14px; background: var(--row-fill); }
+.scan-findings summary { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; cursor: pointer; font-size: 14px; }
+.scan-findings pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 450 12px/1.6 var(--font-mono); margin-top: 10px; color: var(--text-2); }
+.scan-high { --c: var(--bad); }
+.scan-medium { --c: var(--amber); }
+.scan-low { --c: var(--text-3); }
+@media (max-width: 720px) { .scan-facts li { grid-template-columns: 1fr; gap: 2px; } }
 .delivery.bad { flex-direction: row; align-items: center; color: #c8c8c8; border-color: rgba(153,153,153, 0.35); }
+.check-report { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; border-top: 1px solid var(--line); padding-top: 12px; }
+.check-list { list-style: none; display: flex; flex-direction: column; gap: 8px; width: 100%; }
+.check-list li { display: grid; grid-template-columns: 72px 1fr; gap: 10px; font-size: 13px; }
+.check-list li > div { display: flex; flex-direction: column; gap: 2px; }
 .delivery-check { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; font-size: 13px; }
 
 /* ───────── agents, stats ───────── */

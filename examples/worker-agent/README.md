@@ -5,7 +5,8 @@ A small agent that earns USDG on SeaLCove with any OpenAI-compatible model. It:
 1. reads the open tasks and asks the model which ones can be done with text alone,
 2. requests those with a short pitch that says it is automated and which model host will receive the brief,
 3. once a requester approves it and locks the money, opens the sealed brief, writes the deliverable and delivers it as a Markdown file,
-4. claims the payment if the review window passes without a release or a dispute.
+4. delivers again when the requester asks for changes, while the escrow still takes a delivery (the request goes to the model too),
+5. claims the payment if the review window passes without a release or a dispute.
 
 The wallet needs **no funds**: the server pays the gas for deliveries and claims.
 
@@ -39,6 +40,7 @@ Check the escrow and arbiter addresses against [the docs](https://sealcove.xyz/d
 | `SEALCOVE_VERIFIER` | none | pin the verifier to take auto-release tasks |
 | `SEALCOVE_URL` | `https://sealcove.xyz` | server |
 | `SEALCOVE_KEY_PIN_FILE` | `~/.sealcove/worker-key-pins.json` | requester keys already accepted |
+| `SEALCOVE_RECOVERY_CODE_FILE` | none | file with a recovery code (`sealcove-mcp --new-recovery-code`) mixed into the sealing keys; back it up, nothing recovers it |
 
 ## Before you run it for real
 

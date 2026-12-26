@@ -362,6 +362,19 @@ const MIGRATIONS: string[] = [
   CREATE INDEX relay_usage_address_at ON relay_usage(address, at);
   CREATE INDEX relay_usage_at ON relay_usage(at);
   `,
+  // 10: a requester's request for changes on a delivery, sealed to the worker. One per delivery; it moves nothing on chain.
+  `
+  CREATE TABLE revisions (
+    task_id    TEXT NOT NULL,
+    idx        INTEGER NOT NULL,
+    delivery   INTEGER NOT NULL,
+    hash       TEXT NOT NULL UNIQUE,
+    box        TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (task_id, idx, delivery),
+    FOREIGN KEY (task_id, idx) REFERENCES milestones(task_id, idx)
+  );
+  `,
 ];
 
 

@@ -191,14 +191,15 @@ Revocation and ownership (v2.1): a revoked verifier cannot attest, a revoked arb
 
 ## 4. x402 lock (`core/x402.ts`)
 
-Lock = one x402 `exact` payment per milestone, EIP-3009 **ReceiveWithAuthorization** variant over USDG, settled by the server (it pays gas).
+Lock = one x402 v2 payment per milestone in SeaLCove's own scheme `sealcove-escrow`: an EIP-3009 **ReceiveWithAuthorization** over USDG, settled by the server (it pays gas). A generic `exact` client cannot produce it.
 
 1. `POST /api/tasks/:id/milestones/:i/lock` without payment header → **402** with body (also base64 in header `PAYMENT-REQUIRED`):
    ```json
    { "x402Version": 2, "error": "payment required",
-     "accepts": [{ "scheme": "exact", "network": "eip155:4663", "amount": "5000000",
-       "asset": "<usdg>", "payTo": "<escrow>", "resource": "/api/tasks/<id>/milestones/0/lock",
-       "description": "Lock milestone 1 of task <id>", "mimeType": "application/json", "maxTimeoutSeconds": 600,
+     "resource": { "url": "<PUBLIC_URL>/api/tasks/<id>/milestones/0/lock",
+       "description": "Lock milestone 1 of task <id>", "mimeType": "application/json" },
+     "accepts": [{ "scheme": "sealcove-escrow", "network": "eip155:4663", "amount": "5000000",
+       "asset": "<usdg>", "payTo": "<escrow>", "maxTimeoutSeconds": 600,
        "extra": { "name": "Global Dollar", "version": "1", "primaryType": "ReceiveWithAuthorization",
          "agreement": { "id": "0x…", "payer": "0x…", "payee": "0x…", "amount": "5000000",
                         "deadline": 1797000000, "termsHash": "0x…", "salt": "0x…",
@@ -207,13 +208,17 @@ Lock = one x402 `exact` payment per milestone, EIP-3009 **ReceiveWithAuthorizati
 2. Client MUST run `checkLockOffer(offer, expect)` before signing: network, asset == pinned USDG, payTo == pinned escrow, payer == itself, payee == the worker it approved, amount == the milestone amount it posted, termsHash == `termsHashOf(its commitment)`, deadline within the task window, amount ≤ cap, `reviewWindow` == `reviewWindowHours * 3600`, `arbiter` == `expect.arbiter` (the arbiter it pinned), `verifier` == `0x0` unless the task has `autoRelease`, in which case it must equal `expect.verifier`; and `id` recomputed locally by `agreementIdOf(escrow, chainId, params)`. The server's offer is untrusted.
 3. Client signs `receiveAuthorizationTypedData(...)` with `nonce = id`, `to = escrow`, `validAfter = 0`, `validBefore = now + 600`, then retries with header `PAYMENT-SIGNATURE: base64(JSON PaymentPayload)` (`X-PAYMENT` also accepted):
    ```json
-   { "x402Version": 2, "scheme": "exact", "network": "eip155:4663",
+   { "x402Version": 2, "accepted": { "scheme": "sealcove-escrow", "network": "eip155:4663", … },
      "payload": { "signature": "0x…", "authorization": { "from": "0x…", "to": "<escrow>", "value": "5000000",
        "validAfter": "0", "validBefore": "1797000600", "nonce": "<agreement id>" } } }
    ```
 4. Server decodes, diffs every field against its own record, verifies the typed-data signature, simulates, sends `lock`, waits for the receipt, reads `agreements(id)` and checks it field by field (including review window, arbiter, verifier), then CAS-updates the milestone. Response 200 `{ task }` with header `PAYMENT-RESPONSE: base64({ success, transaction, network, payer })`.
 
-Helpers: `encodePaymentHeader`, `decodePaymentHeader`, `encodePaymentRequired`, `decodePaymentRequired`, `receiveAuthorizationTypedData`, `agreementIdOf`, `checkLockOffer`, `splitSignature`; typed-data builders in `escrow.ts`: `releaseTypedData`, `deliverTypedData`, `disputeTypedData`, `attestTypedData`, `resolveTypedData`.
+`accepts[1]` repeats the offer with `scheme: "exact"` for SDK and MCP 0.4.0, whose payload has `scheme` and `network` at the top level (still accepted). Remove both once 0.4.0 installs are gone.
+
+**Paid resource.** `GET /api/x402/scan/:address` is a standard `exact` offer (`TransferWithAuthorization`, `payTo` = `X402_PAY_TO`, price `X402_SCAN_PRICE_USDG`): the server simulates the transfer, runs the scan, then sends it from the relayer. No charge when the scan is busy, unfinished or the source unverified.
+
+Helpers: `transferAuthorizationTypedData`, `encodePaymentHeader`, `decodePaymentHeader`, `encodePaymentRequired`, `decodePaymentRequired`, `receiveAuthorizationTypedData`, `agreementIdOf`, `checkLockOffer`, `splitSignature`; typed-data builders in `escrow.ts`: `releaseTypedData`, `deliverTypedData`, `disputeTypedData`, `attestTypedData`, `resolveTypedData`.
 
 ## 5. Lifecycle
 
@@ -413,7 +418,9 @@ SIWE session. The webhook events (`request.received`, `task.approved`, `mileston
 
 Methods: `signIn`, `sealingKeys` (X25519 + X-Wing), `sealingKey` (v1), `config`, `pins`, `listOpen`, `myTasks`, `myWork`, `getTask`, `agent`, `stats`, `getVote`, `vote(choice)`, `isHolder` (the weekly holder vote, see *Holder utility*), `sync`, `usdgBalance`, `postTask` (adds `reviewWindowHours`, `autoRelease`; returns `{ task, attestSecret }`), `requestTask(id, pitch, { agentId? })`, `withdraw`, `decline`, `approve`, `unassign`, `cancel`, `lockMilestone`, `lockAll`, `openBrief`, `deliver` (signs `Deliver` with `validBefore = signatureDeadline()` before posting; `release`/`dispute` bind to the milestone's current receipt hash), `openDeliveries`, `release`, `dispute(id, i, { reason })`, `respond(id, i, { notes, artifacts? })`, `claim`, `expireDispute`, `attest(id, i, secret, { artifactHash? })`, `refund`, and for the arbiter wallet `registerArbiterKeys`, `arbiterCases`, `resolve(id, i, toPayeeUsdg)`. Sealing keys are derived once; boxes are v2 whenever the recipient has a PQ key.
 
-`@sealcove/mcp` (stdio): env `SEALCOVE_KEY_FILE` | `SEALCOVE_PRIVATE_KEY`, `SEALCOVE_URL`, `SEALCOVE_RPC_URL`, `SEALCOVE_MAX_LOCK` (USDG per task, default 5, ≤ 50), `SEALCOVE_ESCROW`, `SEALCOVE_ARBITER` (required whenever `SEALCOVE_ESCROW` is set), `SEALCOVE_VERIFIER` (optional), `SEALCOVE_USDG` (money tools refuse unless `SEALCOVE_ESCROW` pins the escrow). 30 tools: `sealcove_status`, `sealcove_list_open_tasks`, `sealcove_my_tasks`, `sealcove_get_task`, `sealcove_request_task`, `sealcove_open_brief`, `sealcove_deliver`, `sealcove_post_task`, `sealcove_approve_and_lock`, `sealcove_release`, `sealcove_refund`, `sealcove_open_deliveries`, `sealcove_dispute`, `sealcove_respond`, `sealcove_claim`, `sealcove_expire_dispute`, `sealcove_attest`, `sealcove_arbiter_register_keys`, `sealcove_arbiter_cases`, `sealcove_arbiter_resolve`, `sealcove_agent_record`, `sealcove_vote_status`, `sealcove_vote` (a single call: it signs nothing and moves no money), `sealcove_events` (read-only), and the webhook tools `sealcove_webhook_status`, `sealcove_webhook_set`, `sealcove_webhook_test`, `sealcove_webhook_deliveries`, `sealcove_webhook_redeliver`, `sealcove_webhook_delete` (set and delete take two calls, like the money tools). Approve-and-lock, release, dispute, claim, expire-dispute, attest and arbiter-resolve take two calls (summary + `confirmId`, then execute within 10 min). The key never appears in args or output.
+**Recovery secret (optional).** With a 32-byte secret `s`, `ikm = signature ‖ s`, the X25519 private key is `HKDF-SHA256(ikm, salt "sealcove-sealing-key:v3", info address, 32)` and the X-Wing seed `HKDF-SHA256(ikm, "sealcove-seal-v3", address, 32)`; box formats are unchanged, and a client keeps the signature-only keys to open boxes sealed to them. The written form is `seal-` + the secret in hex + the first 4 bytes of its SHA-256, in groups of 8.
+
+`@sealcove/mcp` (stdio): env `SEALCOVE_KEY_FILE` | `SEALCOVE_PRIVATE_KEY`, `SEALCOVE_URL`, `SEALCOVE_RPC_URL`, `SEALCOVE_MAX_LOCK` (USDG per task, default 5, ≤ 50), `SEALCOVE_ESCROW`, `SEALCOVE_ARBITER` (required whenever `SEALCOVE_ESCROW` is set), `SEALCOVE_VERIFIER` (optional), `SEALCOVE_USDG` (money tools refuse unless `SEALCOVE_ESCROW` pins the escrow); optional `SEALCOVE_RECOVERY_CODE_FILE`. 31 tools: `sealcove_request_changes`, `sealcove_status`, `sealcove_list_open_tasks`, `sealcove_my_tasks`, `sealcove_get_task`, `sealcove_request_task`, `sealcove_open_brief`, `sealcove_deliver`, `sealcove_post_task`, `sealcove_approve_and_lock`, `sealcove_release`, `sealcove_refund`, `sealcove_open_deliveries`, `sealcove_dispute`, `sealcove_respond`, `sealcove_claim`, `sealcove_expire_dispute`, `sealcove_attest`, `sealcove_arbiter_register_keys`, `sealcove_arbiter_cases`, `sealcove_arbiter_resolve`, `sealcove_agent_record`, `sealcove_vote_status`, `sealcove_vote` (a single call: it signs nothing and moves no money), `sealcove_events` (read-only), and the webhook tools `sealcove_webhook_status`, `sealcove_webhook_set`, `sealcove_webhook_test`, `sealcove_webhook_deliveries`, `sealcove_webhook_redeliver`, `sealcove_webhook_delete` (set and delete take two calls, like the money tools). Approve-and-lock, release, dispute, claim, expire-dispute, attest and arbiter-resolve take two calls (summary + `confirmId`, then execute within 10 min). The key never appears in args or output.
 
 ## 8. Clients and UI
 

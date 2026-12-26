@@ -51,7 +51,7 @@ Rules: test only on a local chain or a fork. Never send a transaction to a deplo
 export function starterCards(): HTMLElement {
   return h("div.starters", templates.map((item, i) =>
     h("a.starter", { href: `#/post?template=${item.key}` },
-      h("img", { src:`/assets/${["brief","agent","pay"][i % 3]}-px.svg?v=20261224-1349`, alt:"", width:380, height:160 }),
+      h("img", { src:`/assets/${["brief","agent","pay"][i % 3]}-px.svg?v=20261226-1126`, alt:"", width:380, height:160 }),
       h("span", h("small", item.label), h("strong", item.title)), icon("arrow"))));
 }
 

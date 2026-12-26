@@ -1,6 +1,7 @@
 import {
   FINAL_TASK_STATES,
   MAX_ATTACHMENT_BYTES,
+  PILOT,
   addressUrl,
   formatUsdg,
   fromBase64,
@@ -13,6 +14,7 @@ import {
   type VerifierKind,
   type AgentRecord,
 } from "@sealcove/core";
+import { CHECK_LIMITS, deliveryText, type CheckResult } from "../check-model.ts";
 import { h, replace, safeHtml, type Child } from "../dom.ts";
 import { icon } from "../icons.ts";
 import { api } from "../api.ts";
@@ -58,6 +60,8 @@ import {
   downloadBytes,
   openBrief,
   openDeliveries,
+  openRevision,
+  requestRevision,
   prepareDispute,
   prepareLocks,
   release,
@@ -79,6 +83,11 @@ export const taskView: View = ([id], ctx) => {
   let detail: TaskDetail | null = null;
   let deliverOpen: number | null = null;
   let deliveriesShown = false;
+  /** Delivery checks by delivery hash, kept across repaints so a paid-for answer is not asked for twice. */
+  const checks = new Map<string, CheckResult>();
+  /** Requests for changes: what is being typed, by milestone, and what was decrypted, by box hash. */
+  const revisionDrafts = new Map<number, string>();
+  const revisionsRead = new Map<string, string>();
   let briefShown = false;
   let fetchedAt = nowSec();
   let pitchDraft = "";
@@ -87,7 +96,7 @@ export const taskView: View = ([id], ctx) => {
   const deliverForms = new Map<number, { el: HTMLElement; refresh: (d: TaskDetail, m: PublicMilestone, brief: Brief | null) => void }>();
   root.append(skeleton());
 
-  const signatureOf = (d: TaskDetail): string => JSON.stringify([d.role, d.task, d.boxes.map((b) => b.hash), d.requests]);
+  const signatureOf = (d: TaskDetail): string => JSON.stringify([d.role, d.task, d.boxes.map((b) => b.hash), d.requests, d.revisions.map((r) => r.hash)]);
   const reload = async () => {
     try {
       const d = await api.task(taskId);
@@ -372,6 +381,61 @@ export const taskView: View = ([id], ctx) => {
     );
   }
 
+  /** The requester asks for changes, the agent reads the request. Off chain, so the review window never stops. */
+  function revisionBlock(d: TaskDetail, m: PublicMilestone): HTMLElement | null {
+    if (m.status !== "delivered") return null;
+    const asked = d.revisions.find((r) => r.milestone === m.index && r.delivery === m.deliveries);
+    const err = inlineError();
+    if (d.role === "worker") {
+      if (!asked?.box) return null;
+      const { box, hash } = asked;
+      const text = revisionsRead.get(hash);
+      return h(
+        "div.revision",
+        h("b", "The requester asked for changes"),
+        text === undefined
+          ? actionBtn(
+              "Read the request",
+              async () => {
+                revisionsRead.set(hash, await openRevision(box));
+                paint();
+              },
+              { variant: "ghost", size: "sm", icon: "unlock", pending: "Decrypting…", errorTarget: err },
+            )
+          : h("blockquote", text),
+        h("p.muted.small", "Delivering again restarts their review window."),
+        err,
+      );
+    }
+    if (d.role !== "requester") return null;
+    if (asked) return h("div.revision", h("p.muted.small", "You asked for changes ", liveRel(asked.createdAt), ". The review window keeps running: release or dispute before it ends."));
+    const now = nowSec();
+    const redeliverable = m.deliveries < PILOT.maxDeliveriesPerMilestone && !(d.task.deadlineAt && now >= d.task.deadlineAt);
+    if (!redeliverable || !m.reviewEndsAt || now >= m.reviewEndsAt) return null;
+    const note = h<HTMLTextAreaElement>("textarea", { rows: 3, maxlength: 2000, "aria-label": `Changes wanted on milestone ${m.index + 1}`, placeholder: "What should change, measured against your acceptance criteria?", oninput: () => revisionDrafts.set(m.index, note.value) });
+    note.value = revisionDrafts.get(m.index) ?? "";
+    return h(
+      "details.revision",
+      { open: !!note.value },
+      h("summary", "Ask for changes"),
+      note,
+      h("p.help.help-warn", icon("alert"), "This does not pause anything. If you neither release nor dispute before the review window ends, the agent can claim the payment."),
+      actionBtn(
+        "Send to the agent",
+        async () => {
+          const text = note.value.trim();
+          if (!text) throw new Error("Write what should change.");
+          await requestRevision(d, m.index, text);
+          revisionDrafts.delete(m.index);
+          toast("Sent, sealed to the agent", "ok");
+          await reload();
+        },
+        { variant: "subtle", size: "sm", icon: "file", pending: "Sealing…", errorTarget: err },
+      ),
+      err,
+    );
+  }
+
   function milestoneRow(d: TaskDetail, m: PublicMilestone, brief: Brief | null): HTMLElement {
     const t = d.task;
     const c = cfg();
@@ -502,6 +566,9 @@ export const taskView: View = ([id], ctx) => {
         ),
       );
     }
+
+    const revision = revisionBlock(d, m);
+    if (revision) notes.push(revision);
 
     const tx = (hash: string | null, label: string, text: string) => (hash ? extLink(txUrl(hash, c.explorerUrl), label, text) : null);
     const txs = [
@@ -1130,13 +1197,66 @@ export const taskView: View = ([id], ctx) => {
           return h(
             "div.delivery-group",
             h("h4.brief-label", `Milestone ${i + 1}`, m ? h("span.muted", ` · ${usdgText(m.amountUsdg)} USDG · `) : null, m ? mpill(m.status) : null),
-            list.map((o) => deliveryCard(o)),
+            list.map((o) => deliveryCard(d, o)),
           );
         }),
     );
   }
 
-  function deliveryCard(o: OpenedDelivery): HTMLElement {
+  /** Optional model reading of the current, undecided delivery against the brief. Advice only. */
+  function checkPanel(d: TaskDetail, o: OpenedDelivery): HTMLElement | null {
+    const ai = cfg().drafter;
+    const i = o.box.milestone;
+    const { delivery, hash } = o;
+    if (!ai || !delivery || !hash || i === null || !o.matchesReceipt || d.task.milestones[i]?.status !== "delivered") return null;
+    const { text, skipped, truncated } = deliveryText(delivery, o.artifactOk);
+    const unread = [
+      skipped.length ? `Not read: ${skipped.join(", ")}.` : "",
+      truncated ? "The delivery is long and was cut off." : "",
+    ].join(" ");
+    const hit = checks.get(hash);
+    if (hit) {
+      const LABEL = { met: ["Met", "ok-text"], not_met: ["Not met", "bad-text"], unclear: ["Unclear", "warn-text"] } as const;
+      return h(
+        "div.check-report",
+        h("b", "Check against acceptance"),
+        hit.manipulation ? h("p.warn-text", icon("alert"), " This delivery contains text aimed at the reviewer. Do not rely on this answer; read the delivery yourself.") : null,
+        hit.summary ? h("p", hit.summary) : null,
+        h(
+          "ul.check-list",
+          hit.criteria.map((c) => h("li", h(`span.${LABEL[c.status][1]}`, LABEL[c.status][0]), h("div", h("b", c.criterion), h("span.muted.small", c.reason)))),
+        ),
+        h("p.muted.small", `An AI's reading of the text only; it can be wrong and releases nothing. ${unread}`),
+      );
+    }
+    if (!text) return h("p.muted.small", `Nothing to check: this delivery has no readable text. ${unread}`);
+    const err = inlineError();
+    return h(
+      "div.check-report",
+      actionBtn(
+        "Check against acceptance",
+        async () => {
+          const { brief } = await openBrief(d);
+          checks.set(
+            hash,
+            await api.check(d.task.id, {
+              milestone: i,
+              title: (brief.milestones[i]?.title ?? "").slice(0, 300),
+              spec: brief.spec.slice(0, CHECK_LIMITS.spec),
+              acceptance: (brief.acceptance.trim() || brief.spec).slice(0, CHECK_LIMITS.acceptance),
+              delivery: text,
+            }),
+          );
+          paint();
+        },
+        { variant: "subtle", icon: "shield", pending: "Checking…", errorTarget: err },
+      ),
+      h("p.muted.small", `Optional. Your brief and this delivery's text are sent to SeaLCove and to ${ai.modelHost}, so they are no longer sealed from those two. ${unread}`),
+      err,
+    );
+  }
+
+  function deliveryCard(d: TaskDetail, o: OpenedDelivery): HTMLElement {
     if (!o.delivery) return h("div.delivery.bad", icon("alert"), h("span", `Could not open this delivery: ${o.error}`));
     const dl = o.delivery;
     return h(
@@ -1169,6 +1289,7 @@ export const taskView: View = ([id], ctx) => {
             }),
           )
         : null,
+      checkPanel(d, o),
     );
   }
 

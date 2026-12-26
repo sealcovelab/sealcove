@@ -1,0 +1,9 @@
+[Unit]
+Description=SeaLCove public services (CPU and memory priority on a shared host)
+
+[Slice]
+# A top-level slice competes directly with user.slice and system.slice, so a busy host cannot starve the site.
+CPUWeight=400
+IOWeight=400
+# Soft guarantee: these pages are the last to be swapped out.
+MemoryLow=256M

@@ -10,6 +10,7 @@ export const WEBHOOK_EVENT_TYPES = [
   "task.approved",
   "milestone.locked",
   "milestone.delivered",
+  "milestone.revision_requested",
   "milestone.released",
   "milestone.refunded",
   "milestone.disputed",

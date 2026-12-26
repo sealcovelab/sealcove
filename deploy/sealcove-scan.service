@@ -1,0 +1,43 @@
+[Unit]
+Description=SeaLCove contract scanner (Slither on verified source, no network)
+StartLimitIntervalSec=0
+OnFailure=sealcove-alert@%n.service
+Requires=sealcove-scan.socket
+After=sealcove-scan.socket
+
+[Service]
+Type=simple
+ExecStart=/opt/sealcove-scan/venv/bin/python /opt/sealcove-scan/scan_server.py
+Restart=always
+RestartSec=5
+# Source code from strangers is compiled here: a throwaway user with nothing to read or reach.
+DynamicUser=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+UMask=0077
+# A shared host: a scan must never push the site or the neighbours out of memory.
+MemoryMax=700M
+CPUQuota=150%
+Nice=10
+TasksMax=64
+OOMScoreAdjust=500
+
+[Install]
+WantedBy=multi-user.target

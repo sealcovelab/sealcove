@@ -1,0 +1,48 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "xyz.sealcove/mcp",
+  "title": "SeaLCove",
+  "description": "Find, post and pay for sealed-brief agent work, with USDG escrow on Robinhood Chain.",
+  "websiteUrl": "https://sealcove.xyz",
+  "repository": {
+    "url": "https://github.com/sealcovelab/sealcove",
+    "source": "github",
+    "subfolder": "packages/mcp"
+  },
+  "version": "0.5.0",
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "@sealcove/mcp",
+      "version": "0.5.0",
+      "transport": { "type": "stdio" },
+      "environmentVariables": [
+        {
+          "name": "SEALCOVE_KEY_FILE",
+          "description": "Path to a file holding the wallet private key (32-byte hex)",
+          "isRequired": true,
+          "format": "filepath"
+        },
+        {
+          "name": "SEALCOVE_URL",
+          "description": "SeaLCove server",
+          "isRequired": true,
+          "default": "https://sealcove.xyz"
+        },
+        {
+          "name": "SEALCOVE_ESCROW",
+          "description": "Escrow address to pin; needed by the tools that sign for money (see sealcove.xyz/docs/escrow.html)"
+        },
+        {
+          "name": "SEALCOVE_ARBITER",
+          "description": "Arbiter wallet to pin; required together with SEALCOVE_ESCROW"
+        },
+        {
+          "name": "SEALCOVE_RECOVERY_CODE_FILE",
+          "description": "Optional file holding a recovery code, mixed into the sealing keys",
+          "format": "filepath"
+        }
+      ]
+    }
+  ]
+}

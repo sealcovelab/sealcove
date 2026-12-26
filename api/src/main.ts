@@ -22,6 +22,7 @@ if (import.meta.main) {
     rpcFallbackUrls: s.rpcFallbackUrls,
     chainId: s.config.chainId,
     escrow: s.config.escrow,
+    usdg: s.config.usdg.address,
     relayerPrivateKey: s.relayerPrivateKey,
     verifierPrivateKey: s.verifierPrivateKey,
     identityRegistry: s.config.reputation.identityRegistry,

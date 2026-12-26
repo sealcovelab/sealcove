@@ -19,8 +19,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createPublicClient, createWalletClient, getAddress, http, type Address } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { Client } from "@modelcontextprotocol/client";
+import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import {
   CHAIN_ID,
   ESCROW_ABI,
@@ -481,7 +481,7 @@ async function main(): Promise<void> {
   const rKeyHex = c.keys[1]!;
   const wm = await startMcp(wKeyHex, c);
   const tools = (await wm.listTools()).tools.map((t) => t.name);
-  eq(tools.length, 30, "MCP exposes 30 tools");
+  eq(tools.length, 31, "MCP exposes 31 tools");
   for (const t of ["sealcove_dispute", "sealcove_respond", "sealcove_claim", "sealcove_expire_dispute", "sealcove_attest", "sealcove_arbiter_register_keys", "sealcove_arbiter_cases", "sealcove_arbiter_resolve"]) {
     check(tools.includes(t), `MCP has ${t}`);
   }

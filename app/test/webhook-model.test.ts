@@ -16,7 +16,7 @@ import {
 } from "../src/webhook-model.ts";
 
 const ALL = [
-  "request.received", "task.approved", "milestone.locked", "milestone.delivered", "milestone.released", "milestone.refunded", "milestone.disputed",
+  "request.received", "task.approved", "milestone.locked", "milestone.delivered", "milestone.revision_requested", "milestone.released", "milestone.refunded", "milestone.disputed",
   "milestone.split", "milestone.review_ending", "milestone.claimable", "milestone.refundable", "milestone.ruling_due", "task.deadline_near",
 ];
 
@@ -49,8 +49,8 @@ describe("webhook form", () => {
   test("a registered webhook opens with its own subscription, not everything", () => {
     const state: WebhookState = info({ events: ["milestone.released"] });
     expect(initialEvents(state, choices)).toEqual(["milestone.released"]);
-    expect(subscriptionText(["milestone.released"], ALL)).toBe("1 of 13 events");
-    expect(subscriptionText(ALL, ALL)).toBe("All 13 events");
+    expect(subscriptionText(["milestone.released"], ALL)).toBe("1 of 14 events");
+    expect(subscriptionText(ALL, ALL)).toBe("All 14 events");
   });
 
   test("obvious URL mistakes are caught with the server's wording; host rules are left to the server", () => {

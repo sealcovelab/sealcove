@@ -26,6 +26,7 @@ export const EVENT_TYPES = [
   "task.approved",
   "milestone.locked",
   "milestone.delivered",
+  "milestone.revision_requested",
   "milestone.released",
   "milestone.refunded",
   "milestone.disputed",
@@ -573,6 +574,14 @@ export function queueEvents(d: Deps): number {
      SELECT t.requester, 'milestone.delivered', m.task_id, m.idx, COALESCE(m.receipt_hash, ''), m.delivered_at, m.delivered_at, w.hook
      FROM milestones m JOIN tasks t ON t.id = m.task_id JOIN ${RECIPIENTS} w ON w.address = t.requester
      WHERE m.delivered_at IS NOT NULL AND m.delivered_at >= MAX(?1, w.created_at) AND ${subscribes("milestone.delivered")}`,
+    since,
+  );
+  // The requester asked for changes: tell the worker.
+  n += run(
+    `${INSERT_EVENT}
+     SELECT t.worker, 'milestone.revision_requested', r.task_id, r.idx, r.hash, r.created_at, r.created_at, w.hook
+     FROM revisions r JOIN tasks t ON t.id = r.task_id JOIN ${RECIPIENTS} w ON w.address = t.worker
+     WHERE t.worker IS NOT NULL AND r.created_at >= MAX(?1, w.created_at) AND ${subscribes("milestone.revision_requested")}`,
     since,
   );
   // Paid in full: the worker.

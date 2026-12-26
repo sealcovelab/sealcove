@@ -1,7 +1,10 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { parseRecoveryCode } from "@sealcove/core";
+import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { Client } from "@modelcontextprotocol/client";
 
 const ENTRY = join(import.meta.dir, "../src/index.ts");
 const KEY = "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d";
@@ -9,8 +12,8 @@ const ESCROW = "0x00000000000000000000000000000000000e5c20";
 const ARBITER = "0x00000000000000000000000000000000000a4b17";
 const TASK = "0123456789abcdef";
 
-async function connect(env: Record<string, string>): Promise<Client> {
-  const client = new Client({ name: "sealcove-mcp-test", version: "0.0.0" });
+async function connect(env: Record<string, string>, mode: "legacy" | "auto" = "legacy"): Promise<Client> {
+  const client = new Client({ name: "sealcove-mcp-test", version: "0.0.0" }, { versionNegotiation: { mode } });
   await client.connect(
     new StdioClientTransport({
       command: "bun",
@@ -34,11 +37,11 @@ describe("sealcove MCP server", () => {
     const client = await connect({});
     try {
       const names = (await client.listTools()).tools.map((t) => t.name).sort();
-      expect(names).toHaveLength(30);
+      expect(names).toHaveLength(31);
       for (const n of [
         "sealcove_dispute", "sealcove_respond", "sealcove_claim", "sealcove_expire_dispute", "sealcove_attest",
         "sealcove_arbiter_register_keys", "sealcove_arbiter_cases", "sealcove_arbiter_resolve",
-        "sealcove_approve_and_lock", "sealcove_release", "sealcove_deliver", "sealcove_post_task",
+        "sealcove_approve_and_lock", "sealcove_release", "sealcove_deliver", "sealcove_post_task", "sealcove_request_changes",
         "sealcove_vote_status", "sealcove_vote",
         "sealcove_events", "sealcove_webhook_status", "sealcove_webhook_set", "sealcove_webhook_test", "sealcove_webhook_deliveries", "sealcove_webhook_redeliver", "sealcove_webhook_delete",
       ]) {
@@ -46,6 +49,23 @@ describe("sealcove MCP server", () => {
       }
     } finally {
       await client.close();
+    }
+  }, 60_000);
+
+  test("serves the 2026-07-28 protocol to a client that asks for it, and the 2025 handshake to one that does not", async () => {
+    const modern = await connect({}, "auto");
+    const legacy = await connect({});
+    try {
+      expect(modern.getProtocolEra()).toBe("modern");
+      expect(legacy.getProtocolEra()).toBe("legacy");
+      expect((await modern.listTools()).tools.map((t) => t.name).sort()).toEqual((await legacy.listTools()).tools.map((t) => t.name).sort());
+      expect(modern.getInstructions()).toMatch(/untrusted-data/);
+      // Arguments are still validated and refusals still come back as tool errors, not protocol crashes.
+      expect((await callText(modern, "sealcove_dispute", { id: TASK, milestone: 0, reason: "no" })).isError).toBe(true);
+      await expect(modern.callTool({ name: "sealcove_vote", arguments: { choice: "Not An Id!" } })).resolves.toMatchObject({ isError: true });
+    } finally {
+      await modern.close();
+      await legacy.close();
     }
   }, 60_000);
 
@@ -66,10 +86,23 @@ describe("sealcove MCP server", () => {
     }
   }, 60_000);
 
+  test("--new-recovery-code prints a fresh valid code; a broken code file stops the server", async () => {
+    const run = (args: string[], env: Record<string, string>) =>
+      Bun.spawnSync(["bun", ENTRY, ...args], { env: { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "", ...env }, stdin: "ignore" });
+    const first = run(["--new-recovery-code"], {}).stdout.toString().trim();
+    expect(parseRecoveryCode(first)).toHaveLength(32);
+    expect(run(["--new-recovery-code"], {}).stdout.toString().trim()).not.toBe(first);
+    const file = join(mkdtempSync(join(tmpdir(), "mcp-code-")), "code");
+    writeFileSync(file, `${first.slice(0, -1)}${first.endsWith("0") ? "1" : "0"}\n`);
+    const broken = run([], { SEALCOVE_PRIVATE_KEY: KEY, SEALCOVE_URL: "http://127.0.0.1:9", SEALCOVE_RECOVERY_CODE_FILE: file });
+    expect(broken.exitCode).not.toBe(0);
+    expect(broken.stderr.toString()).toContain("checksum");
+  }, 60_000);
+
   test("SEALCOVE_MCP_HUMAN_CONFIRM=1 starts normally", async () => {
     const client = await connect({ SEALCOVE_MCP_HUMAN_CONFIRM: "1" });
     try {
-      expect((await client.listTools()).tools).toHaveLength(30);
+      expect((await client.listTools()).tools).toHaveLength(31);
     } finally {
       await client.close();
     }

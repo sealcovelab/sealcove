@@ -46,6 +46,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { key: "reputation", label: "Reputation", icon: "star", href: "#/reputation", keywords: "erc-8004 feedback registry identity" },
       { key: "arbiter", label: "Arbiter", icon: "scale", href: "#/arbiter", keywords: "dispute judge ruling keys console" },
       { key: "stats", label: "Stats", icon: "chain", href: "#/stats", keywords: "market numbers escrow metrics" },
+      { key: "scan", label: "Contract scan", icon: "shield", href: "#/scan", keywords: "security analyzer slither token proxy owner verify address" },
     ],
   },
   {

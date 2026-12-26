@@ -3,6 +3,7 @@ import {
   CATEGORIES,
   LEGACY_PAYMENT_HEADER,
   NETWORK,
+  LOCK_SCHEME,
   PAYMENT_HEADER,
   PAYMENT_REQUIRED_HEADER,
   PAYMENT_RESPONSE_HEADER,
@@ -23,7 +24,7 @@ import {
   sha256Hex,
   termsHashOf,
   type Hex,
-  type PaymentPayload,
+  type DecodedPayment,
   type PaymentRequired,
   type PaymentRequirements,
   type PublicTask,
@@ -196,12 +197,21 @@ export async function taskDetail(d: Deps, me: Address | null, id: string): Promi
   else if (role === "worker" || role === "applicant") {
     requests = d.db.query<RequestRow, [string, string]>(`${reqSql} AND worker = ?`).all(id, me!);
   }
+  const revisions =
+    role === "requester" || role === "worker"
+      ? d.db
+          .query<{ idx: number; delivery: number; hash: Hex; box: string; created_at: number }, [string]>(
+            "SELECT idx, delivery, hash, box, created_at FROM revisions WHERE task_id = ? ORDER BY idx, delivery",
+          )
+          .all(id)
+      : [];
   return {
     task: serializeTask(t.row, t.ms, d.config.teamTestWallets),
     role,
     boxes: boxes.map(
       (b): TaskBox => ({ kind: b.kind, hash: b.hash, to: b.to_key_id, box: b.box, milestone: b.milestone }),
     ),
+    revisions: revisions.map((r) => ({ milestone: r.idx, delivery: r.delivery, hash: r.hash, box: role === "worker" ? r.box : null, createdAt: r.created_at })),
     requests: requests.map(
       (r): TaskRequest => ({
         worker: r.worker,
@@ -535,16 +545,13 @@ export async function cancelTask(d: Deps, me0: Address | null, id: string): Prom
 
 // ---------------------------------------------------------------- x402 lock
 
-function lockOffer(d: Deps, t: Loaded, m: MilestoneRow, e: ExpectedAgreement): PaymentRequirements {
+function lockOffer(d: Deps, m: MilestoneRow, e: ExpectedAgreement): PaymentRequirements {
   return {
-    scheme: "exact",
+    scheme: LOCK_SCHEME,
     network: NETWORK,
     amount: e.amount.toString(),
     asset: d.config.usdg.address,
     payTo: d.config.escrow,
-    resource: `/api/tasks/${t.row.id}/milestones/${m.idx}/lock`,
-    description: `Lock milestone ${m.idx + 1} of task ${t.row.id}`,
-    mimeType: "application/json",
     maxTimeoutSeconds: PILOT.lockAuthorizationSeconds,
     extra: {
       name: d.config.usdg.name,
@@ -567,7 +574,7 @@ function lockOffer(d: Deps, t: Loaded, m: MilestoneRow, e: ExpectedAgreement): P
 }
 
 /** Diffs every authorization field against the server's record; throws 422 on the first difference. */
-function checkAuthorization(d: Deps, p: PaymentPayload, e: ExpectedAgreement): void {
+function checkAuthorization(d: Deps, p: DecodedPayment, e: ExpectedAgreement): void {
   const a = p.payload.authorization;
   const now = d.now();
   if (!isAddressEqual(a.from, e.payer)) throw unprocessable(`payment from must be the requester ${e.payer}`);
@@ -591,20 +598,31 @@ export async function lockMilestone(d: Deps, me0: Address | null, req: Request, 
   if (t.row.state !== "locking") throw conflict("approve a worker before locking");
   if (d.now() >= t.row.deadline_at!) throw conflict("the task deadline has passed; unassign or cancel instead");
   const e = expectedAgreement(t, m);
-  const offer = lockOffer(d, t, m, e);
+  const offer = lockOffer(d, m, e);
 
   const header = req.headers.get(PAYMENT_HEADER) ?? req.headers.get(LEGACY_PAYMENT_HEADER);
   if (header && header.length > MAX_PAYMENT_HEADER_CHARS) throw new HttpError(413, "payment header too large");
   if (!header) {
-    const required: PaymentRequired = { x402Version: X402_VERSION, error: "payment required", accepts: [offer] };
+    const required: PaymentRequired = {
+      x402Version: X402_VERSION,
+      error: "payment required",
+      resource: {
+        url: `${d.config.publicUrl}/api/tasks/${t.row.id}/milestones/${m.idx}/lock`,
+        description: `Lock milestone ${m.idx + 1} of task ${t.row.id}`,
+        mimeType: "application/json",
+      },
+      // The second entry is the same offer under the name SDK and MCP 0.4.0 look for; drop it once those installs are gone.
+      accepts: [offer, { ...offer, scheme: "exact" }],
+    };
     throw new HttpError(402, "payment required", { [PAYMENT_REQUIRED_HEADER]: encodePaymentRequired(required) }, required);
   }
-  let payment: PaymentPayload;
+  let payment: DecodedPayment;
   try {
     payment = decodePaymentHeader(header);
   } catch (err) {
     throw unprocessable(err instanceof Error ? err.message : "malformed payment header");
   }
+  if (payment.scheme !== LOCK_SCHEME && payment.scheme !== "exact") throw unprocessable(`payment scheme must be ${LOCK_SCHEME}`);
   checkAuthorization(d, payment, e);
   // The escrow takes the authorization as (v, r, s): only a 65-byte ECDSA signature can be relayed.
   if (!/^0x[0-9a-fA-F]{130}$/.test(payment.payload.signature)) {
@@ -739,6 +757,34 @@ export async function deliverMilestone(d: Deps, me0: Address | null, id: string,
       touch(d, id);
     })();
   });
+  return { task: taskJson(d, id) };
+}
+
+const MAX_REVISION_BOX_CHARS = 64 * 1024;
+
+/**
+ * The requester asks for changes on the current delivery. Off chain: the review window keeps running, so the requester
+ * still has to release or dispute in time. Refused once the worker could no longer redeliver.
+ */
+export async function requestRevision(d: Deps, me0: Address | null, id: string, i: string, body: Record<string, unknown>): Promise<{ task: PublicTask }> {
+  const me = need(me0);
+  requesterOnly(loadTask(d.db, id), me);
+  const clock = await chainNow(d);
+  // Read after the last await: nothing can change between these checks and the insert.
+  const t = loadTask(d.db, id);
+  const m = milestoneOf(t, i);
+  if (m.status !== "delivered") throw conflict(`milestone is ${m.status}; changes can only be asked for on a delivery under review`);
+  if (m.deliveries >= PILOT.maxDeliveriesPerMilestone) throw conflict("the worker has no delivery left: release or dispute");
+  if (t.row.deadline_at !== null && clock >= t.row.deadline_at) throw conflict("the task deadline has passed, so the worker cannot deliver again: release or dispute");
+  if (m.review_ends_at !== null && clock >= m.review_ends_at) throw conflict("the review window is over");
+  const box = sealedTo(body.box, "box", { key: t.row.worker_key!, keyPq: t.row.worker_key_pq }, "worker", MAX_REVISION_BOX_CHARS);
+  d.db.transaction(() => {
+    const added = d.db
+      .query("INSERT INTO revisions (task_id, idx, delivery, hash, box, created_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING")
+      .run(id, m.idx, m.deliveries, box.hash, box.box, d.now());
+    if (added.changes !== 1) throw conflict("changes were already requested for this delivery");
+    touch(d, id);
+  })();
   return { task: taskJson(d, id) };
 }
 

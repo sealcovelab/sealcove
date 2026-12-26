@@ -6,6 +6,7 @@ import {
   CHAIN_ID,
   ESCROW_ABI,
   MAX_ATTACHMENT_BYTES,
+  LOCK_SCHEME,
   PAYMENT_HEADER,
   PAYMENT_REQUIRED_HEADER,
   PAYMENT_RESPONSE_HEADER,
@@ -35,6 +36,7 @@ import {
   newSalt,
   normUsdg,
   openBoxAny,
+  parseRecoveryCode,
   openBoxAnyText,
   parseUsdg,
   receiptHashOf,
@@ -76,6 +78,7 @@ import {
   type ReputationDetail,
   type ReputationIndex,
   type TaskBox,
+  type RevisionNote,
   type TaskDetail,
   type Verifier,
   type VoteStatus,
@@ -140,6 +143,12 @@ export interface SealCoveClientOptions {
    * a file) so pins survive restarts.
    */
   keyPins?: KeyPinStore;
+  /**
+   * An extra secret for the sealing keys (`formatRecoveryCode(newSealingSecret())`): with it, the wallet signature alone
+   * no longer derives them. Boxes sealed before it was set still open. Keep a copy: nothing can recover it, and
+   * counterparties that pinned the old keys will refuse the new ones until they confirm the change with you.
+   */
+  recoveryCode?: string;
   /** Fetch implementation (tests). */
   fetch?: typeof fetch;
 }
@@ -309,6 +318,17 @@ export interface LockResult {
   payment: PaymentResponse | null;
 }
 
+/** A request for changes, opened by the worker it was sealed to. */
+export interface OpenedRevision {
+  milestone: number;
+  /** Which delivery it answers: 1 for the first. */
+  delivery: number;
+  note: string;
+  createdAt: number;
+  /** True while it is about the latest delivery and that milestone is still under review: a redelivery answers it. */
+  current: boolean;
+}
+
 export interface OpenedDelivery {
   milestone: number;
   boxHash: Hex;
@@ -413,6 +433,7 @@ export class SealCoveClient {
   private token: string | null = null;
   private signingIn: Promise<string> | null = null;
   private sealing: Promise<SealingKeys> | null = null;
+  private readonly recoveryBytes: Uint8Array | undefined;
   private binding: Promise<Hex> | null = null;
   private readonly keyPinStore: KeyPinStore;
   private cfg: Promise<AppConfig> | null = null;
@@ -433,6 +454,8 @@ export class SealCoveClient {
     this.account = opts.account;
     this.address = getAddress(opts.account.address);
     this.opts = opts;
+    // parsed up front: a mistyped code must not surface as "cannot open" later
+    this.recoveryBytes = opts.recoveryCode === undefined ? undefined : parseRecoveryCode(opts.recoveryCode);
     this.keyPinStore = opts.keyPins ?? memoryKeyPins();
     this.fetchImpl = opts.fetch ?? fetch;
     if (opts.maxLockUsdg !== undefined && parseUsdg(normUsdg(opts.maxLockUsdg)) <= 0n) fail("maxLockUsdg must be positive");
@@ -534,7 +557,7 @@ export class SealCoveClient {
     if (!this.sealing) {
       this.sealing = this.account
         .signMessage({ message: sealingMessage(this.address) })
-        .then((sig) => deriveSealingKeys(sig, this.address));
+        .then((sig) => deriveSealingKeys(sig, this.address, this.recoveryBytes));
       this.sealing.catch(() => {
         this.sealing = null;
       });
@@ -884,8 +907,8 @@ export class SealCoveClient {
       throw new SealCoveError(first.res.status, errorOf(first.data) ?? `expected 402 payment required, got ${first.res.status}`, first.data);
     }
     const required = this.paymentRequired(first.res, first.data);
-    const offer = required.accepts.find((a) => a.scheme === "exact" && a.network === NETWORK);
-    if (!offer) fail("402 carried no exact eip155:4663 offer");
+    const offer = required.accepts.find((a) => a.scheme === LOCK_SCHEME && a.network === NETWORK);
+    if (!offer) fail(`402 carried no ${LOCK_SCHEME} eip155:4663 offer`);
 
     let agreement;
     try {
@@ -921,8 +944,8 @@ export class SealCoveClient {
     const signature = await this.account.signTypedData(receiveAuthorizationTypedData(pins.usdg, pins.chainId, authorization));
     const header = encodePaymentHeader({
       x402Version: X402_VERSION,
-      scheme: "exact",
-      network: NETWORK,
+      resource: required.resource,
+      accepted: offer!,
       payload: { signature, authorization },
     });
     const second = await this.send("POST", path, { body: {}, headers: { [PAYMENT_HEADER]: header } });
@@ -1089,6 +1112,34 @@ export class SealCoveClient {
 
   async cancel(id: string): Promise<PublicTask> {
     return (await this.call<{ task: PublicTask }>("POST", this.taskPath(id, "/cancel"), { body: {} })).task;
+  }
+
+  /**
+   * The requester asks for changes on the current delivery, sealed to the worker. Off chain: the review window keeps
+   * running, so still release or dispute before it ends.
+   */
+  async requestChanges(id: string, index: number, note: string): Promise<PublicTask> {
+    const { task, role } = await this.getTask(id);
+    if (role !== "requester") fail("only the requester can ask for changes");
+    if (!task.worker || !task.workerKey) fail("this task has no approved worker");
+    if (!note.trim()) fail("say what should change");
+    await this.trustKeys("the worker", task.worker!, task.workerKey!, task.workerKeyPq, task.workerKeySig);
+    const plain: RevisionNote = { v: 1, milestone: index, note };
+    const box = sealTo(JSON.stringify(plain), { pub: task.workerKey!, pqPub: task.workerKeyPq ?? undefined });
+    return (await this.call<{ task: PublicTask }>("POST", this.milestonePath(id, index, "revision"), { body: { box } })).task;
+  }
+
+  /** The requests for changes sealed to this wallet as the worker. Pass an already fetched `detail` to skip the request. */
+  async openRevisions(id: string, detail?: TaskDetail): Promise<OpenedRevision[]> {
+    detail ??= await this.getTask(id);
+    if (detail.role !== "worker") fail("only the assigned worker can open requests for changes");
+    const keys = await this.sealingKeys();
+    const { milestones } = detail.task;
+    return detail.revisions.map((r) => {
+      const plain = JSON.parse(openBoxAnyText(r.box!, keys)) as RevisionNote;
+      const m = milestones[r.milestone]!;
+      return { milestone: r.milestone, delivery: r.delivery, note: String(plain.note), createdAt: r.createdAt, current: m.status === "delivered" && m.deliveries === r.delivery };
+    });
   }
 
   /**

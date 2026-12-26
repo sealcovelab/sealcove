@@ -49,7 +49,7 @@ function make(o: Partial<AppOptions> & { limits?: Partial<Limits> } = {}, extra:
   const cfg: ServerConfig = { ...config, ...extra, limits: { ...DEFAULT_LIMITS, ...o.limits } };
   const db = openDb(":memory:");
   const chain = new FakeChain(cfg, now, anvil(9), anvil(7));
-  const app = createApp({ webhookKey: TEST_WEBHOOK_KEY, db, chain, config: cfg, now, draftModel: o.draftModel });
+  const app = createApp({ webhookKey: TEST_WEBHOOK_KEY, db, chain, config: cfg, now, chatModel: o.chatModel });
   const draft = async (need: unknown, ip = "10.0.0.1") => {
     const res = await app.fetch(new Request("http://sealcove.test/api/draft", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ need }) }), ip);
     const json = (await res.json()) as { error?: string; draft?: Record<string, unknown> };
@@ -68,7 +68,7 @@ describe("POST /api/draft", () => {
 
   test("returns a draft the Post form accepts: amounts as strings, never auto-release", async () => {
     const asked: string[] = [];
-    const t = make({ draftModel: async (_system, user) => (asked.push(user), "```json\n" + JSON.stringify(GOOD) + "\n```") });
+    const t = make({ chatModel: async (_system, user) => (asked.push(user), "```json\n" + JSON.stringify(GOOD) + "\n```") });
     const r = await t.draft(NEED);
     expect(r.status).toBe(200);
     expect(asked).toEqual([NEED]);
@@ -78,20 +78,20 @@ describe("POST /api/draft", () => {
   test("refuses a bad description without asking the model, and a draft over the cap or not JSON", async () => {
     let reply = JSON.stringify({ ...GOOD, milestones: [{ title: "All", amountUsdg: "51" }] });
     let calls = 0;
-    const t = make({ draftModel: async () => (calls++, reply), limits: { draftsPerDayIp: 0 } });
+    const t = make({ chatModel: async () => (calls++, reply), limits: { draftsPerDayIp: 0 } });
     for (const need of ["too short", "x".repeat(2001), 5, undefined]) expect((await t.draft(need)).status).toBe(400);
     expect(calls).toBe(0);
     expect((await t.draft(NEED)).status).toBe(502);
     reply = "Sorry, I cannot.";
     expect((await t.draft(NEED)).status).toBe(502);
-    const down = make({ draftModel: async () => Promise.reject(new Error("secret upstream detail")) });
+    const down = make({ chatModel: async () => Promise.reject(new Error("secret upstream detail")) });
     const r = await down.draft(NEED);
     expect([r.status, r.error?.includes("secret")]).toEqual([502, false]);
   });
 
   test("counts each call: per address, then against one daily total", async () => {
     let calls = 0;
-    const t = make({ draftModel: async () => (calls++, JSON.stringify(GOOD)), limits: { draftsPerDayIp: 2, draftsPerDayTotal: 3 } });
+    const t = make({ chatModel: async () => (calls++, JSON.stringify(GOOD)), limits: { draftsPerDayIp: 2, draftsPerDayTotal: 3 } });
     expect((await t.draft(NEED)).status).toBe(200);
     expect((await t.draft(NEED)).status).toBe(200);
     expect((await t.draft(NEED)).status).toBe(429);

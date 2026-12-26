@@ -7,7 +7,7 @@
  * can do is change the text that is delivered back to whoever wrote it.
  */
 import { isAddressEqual } from "viem";
-import { FINAL_TASK_STATES, parseUsdg, type Brief, type Category, type PublicTask } from "@sealcove/core";
+import { FINAL_TASK_STATES, PILOT, parseUsdg, type Brief, type Category, type PublicTask } from "@sealcove/core";
 import type { SealCoveClient } from "@sealcove/sdk";
 
 export type Llm = (system: string, user: string) => Promise<string>;
@@ -93,6 +93,8 @@ export function createWorker(o: WorkerOptions) {
   const asked = new Map<string, number>();
   /** Written but not yet accepted by the server, so a failed delivery is retried without paying the model again. */
   const drafts = new Map<string, string>();
+  /** What was last delivered for a milestone, to revise from: the delivery box itself is sealed to the requester. */
+  const sent = new Map<string, string>();
   const reported = new Set<string>();
 
   /** One task's failure must not stop the others; it is retried on the next tick. */
@@ -104,21 +106,38 @@ export function createWorker(o: WorkerOptions) {
     }
   }
 
-  async function deliver(task: PublicTask, index: number): Promise<void> {
+  async function deliver(task: PublicTask, index: number, change?: string): Promise<void> {
     const key = `${task.id}:${index}`;
-    let text = drafts.get(key);
+    const draft = `${key}:${task.milestones[index]!.deliveries}`;
+    let text = drafts.get(draft);
     if (text === undefined) {
-      text = await o.llm(WORK_SYSTEM, workPrompt(await o.client.openBrief(task.id), index));
+      const job = workPrompt(await o.client.openBrief(task.id), index);
+      const previous = sent.get(key);
+      const revise = change === undefined ? "" : `\n\n${previous ? `Your previous delivery:\n${previous}\n\n` : ""}The requester asked for these changes:\n${change}`;
+      text = await o.llm(WORK_SYSTEM, job + revise);
       if (!text.trim()) throw new Error("the model returned an empty answer");
-      drafts.set(key, text);
+      drafts.set(draft, text);
     }
     // `notes` becomes the public receipt note, so it must not quote the sealed brief.
     await o.client.deliver(task.id, index, {
       notes: `Automated worker agent delivery for milestone ${index + 1}. The work is in the attached Markdown file.`,
       artifacts: [{ name: `milestone-${index + 1}.md`, mime: "text/markdown", text }],
     });
-    drafts.delete(key);
-    o.log(`delivered ${task.id} milestone ${index + 1}`);
+    drafts.delete(draft);
+    sent.set(key, text);
+    o.log(`${change === undefined ? "delivered" : "revised"} ${task.id} milestone ${index + 1}`);
+  }
+
+  /** A request for changes on the latest delivery is answered with a new one, while the escrow still takes one. */
+  async function revise(task: PublicTask): Promise<void> {
+    if (!task.milestones.some((m) => m.status === "delivered")) return;
+    if (task.deadlineAt !== null && now() >= task.deadlineAt) return;
+    const detail = await o.client.getTask(task.id);
+    if (!detail.revisions.length) return;
+    for (const r of await o.client.openRevisions(task.id, detail)) {
+      if (!r.current || r.delivery >= PILOT.maxDeliveriesPerMilestone) continue;
+      await attempt(`revising ${task.id} milestone ${r.milestone + 1}`, () => deliver(detail.task, r.milestone, r.note));
+    }
   }
 
   async function work(task: PublicTask): Promise<void> {
@@ -135,6 +154,7 @@ export function createWorker(o: WorkerOptions) {
         o.log(`${label} is disputed: answer it yourself with client.respond()`);
       }
     }
+    await attempt(`reading changes on ${task.id}`, () => revise(task));
   }
 
   async function findWork(mine: ReadonlySet<string>, active: number, pending: number): Promise<void> {

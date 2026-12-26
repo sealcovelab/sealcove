@@ -12,7 +12,7 @@ Single-server deployment. Paths and addresses: see [`ARCHITECTURE.md`](ARCHITECT
 | `sealcove-watch.timer` | every 5 min `scripts/ops/watch.sh` | `journalctl -u sealcove-watch -n 5` · `~/.sealcove/alerts.log` |
 | `sealcove-offsite.timer` | hourly at :30 `scripts/ops/offsite-backup.sh`; does nothing until `~/.sealcove/offsite.env` exists | `journalctl -u sealcove-offsite -n 5` · `ls -l ~/.sealcove/.offsite-ok` |
 
-Unit files live in `deploy/`; install with `cp deploy/*.service deploy/*.timer /etc/systemd/system/ && systemctl daemon-reload`. `sealcove-api` is sandboxed: it sees only the release tree (read-only), the bun binary and `~/.sealcove`, has no capabilities, 1 GB memory cap and a lowered OOM score; it still runs as root (a dedicated user or VM is still to do). A failed `sealcove-api` or `sealcove-backup` triggers `sealcove-alert@<unit>` which logs and posts to the webhook.
+Unit files live in `deploy/`; install with `cp deploy/*.service deploy/*.timer /etc/systemd/system/ && systemctl daemon-reload`. `sealcove-api` is sandboxed: it sees only the release tree (read-only), the bun binary and `~/.sealcove`, has no capabilities, 1 GB memory cap and a lowered OOM score; it still runs as root (a dedicated user or VM is still to do). The host is shared, so the API and the tunnel run in `sealcove.slice` (CPU and IO weight 400, 256 MB protected from swap): install it with `cp deploy/sealcove.slice /etc/systemd/system/`, and `deploy/tunnel-priority.conf` as `/etc/systemd/system/<tunnel-unit>.service.d/priority.conf`. A failed `sealcove-api` or `sealcove-backup` triggers `sealcove-alert@<unit>` which logs and posts to the webhook.
 
 Public read endpoints `/api/agents`, `/api/finished` and `/api/reputation*` share the `RATE_HEAVY_READ_IP_PER_MIN` limit (reputation reads the chain through the RPC and is cached 60 s). Health: `GET /healthz` (200 only when the DB answers, the sweeper heartbeat is fresh and the server is ready), `GET /metrics` (Prometheus text) including `sealcove_arbiter_key_registered` and `sealcove_sweeper_last_run_timestamp_seconds`.
 
@@ -28,6 +28,10 @@ The script checks the commit out in `/root/sealcove-release`, rebuilds `app/dist
 **Cache busting:** whenever `app/` or `site/assets/` change, run `scripts/dev/bump-assets.sh` and commit it with the change (Cloudflare caps browser caching at 4 h, so unchanged `?v=` tokens leave visitors on old files); `release.sh` warns when you forget.
 
 **Rule:** never edit `/root/sealcove-release` by hand, and never point a service at the working tree.
+
+**Contract scanner.** `scripts/ops/setup-scanner.sh` installs Slither and the solc builds under `/opt/sealcove-scan` and (re)starts `sealcove-scan.socket` and `.service`; run it again after changing `scanner/` or to pick up new compilers. The service compiles strangers’ source, so it has no network, a throwaway user and a memory cap; the API reaches it on `/run/sealcove-scan.sock` (root only) when `SCANNER_SOCKET` names it in the API env. Source comes from Sourcify, fetched by the API.
+
+**Publishing the packages.** `NPM_TOKEN=<token> scripts/ops/publish-npm.sh --publish HEAD` publishes core, sdk and mcp. To list the MCP server in the official registry afterwards, bump `version` in `packages/mcp/server.json` to the published one and, with `mcp-publisher` installed, run `mcp-publisher login http --domain sealcove.xyz` with `MCP_PRIVATE_KEY` set to the hex of `~/.sealcove/mcp-registry.key` (`openssl pkey -in <key> -noout -text`, the `priv:` block), then `mcp-publisher publish packages/mcp/server.json`. The matching public key is served at `/.well-known/mcp-registry-auth`; a lost key is replaced by generating a new one and rewriting that file.
 
 ## Backups and restore
 

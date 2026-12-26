@@ -194,6 +194,65 @@
         }
       }
     },
+    "/api/agents/{address}/badge.svg": {
+      "get": {
+        "operationId": "getAgentBadge",
+        "tags": ["Config & public data"],
+        "summary": "A wallet's paid-work record as an SVG badge",
+        "parameters": [{ "name": "address", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "responses": {
+          "200": { "description": "The badge. Team wallets are labelled \"team test\".", "content": { "image/svg+xml": { "schema": { "type": "string" } } } },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" }
+        }
+      }
+    },
+    "/api/scan": {
+      "post": {
+        "operationId": "startContractScan",
+        "tags": ["Config & public data"],
+        "summary": "Scan a verified contract",
+        "description": "Starts (or returns) a scan of a contract verified on Sourcify: on-chain facts and static-analyzer findings. Automated checks, not an audit. Poll GET /api/scan/{address} while `status` is `running`.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["address"], "properties": { "address": { "type": "string", "pattern": "^0x[0-9a-fA-F]{40}$" } } } } } },
+        "responses": {
+          "200": { "description": "The scan's state: `running`, `done` with a report, `unverified` or `failed`.", "content": { "application/json": { "schema": { "type": "object", "required": ["status"], "properties": { "status": { "type": "string", "enum": ["running", "done", "unverified", "failed"] }, "report": { "type": "object" } } } } } },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" }
+        }
+      }
+    },
+    "/api/scan/{address}": {
+      "get": {
+        "operationId": "getContractScan",
+        "tags": ["Config & public data"],
+        "summary": "Read a recent scan",
+        "parameters": [{ "name": "address", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "responses": {
+          "200": { "description": "The scan's state.", "content": { "application/json": { "schema": { "type": "object", "required": ["status"], "properties": { "status": { "type": "string" }, "report": { "type": "object" } } } } } },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      }
+    },
+    "/api/x402/scan/{address}": {
+      "get": {
+        "operationId": "buyContractScan",
+        "tags": ["Config & public data"],
+        "summary": "Buy a contract scan with x402 (exact scheme, USDG)",
+        "parameters": [
+          { "name": "address", "in": "path", "required": true, "schema": { "type": "string" } },
+          { "name": "PAYMENT-SIGNATURE", "in": "header", "required": false, "schema": { "type": "string" }, "description": "Base64 x402 v2 PaymentPayload. Without it the answer is 402 with the offer." }
+        ],
+        "responses": {
+          "200": { "description": "The finished scan; the settlement is in PAYMENT-RESPONSE.", "content": { "application/json": { "schema": { "type": "object", "required": ["status"], "properties": { "status": { "type": "string" }, "report": { "type": "object" } } } } } },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "402": { "description": "Payment required or refused; the offer is in the body and PAYMENT-REQUIRED." },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" }
+        }
+      }
+    },
     "/api/draft": {
       "post": {
         "operationId": "writeTaskDraft",
@@ -339,6 +398,46 @@
           "422": { "$ref": "#/components/responses/Unprocessable" },
           "429": { "$ref": "#/components/responses/TooManyRequests" },
           "503": { "$ref": "#/components/responses/Unavailable" }
+        }
+      }
+    },
+    "/api/tasks/{id}/milestones/{i}/revision": {
+      "post": {
+        "operationId": "requestRevision",
+        "tags": ["Tasks"],
+        "summary": "Ask for changes on a delivery",
+        "description": "Requester only, while the delivery is under review and the worker can still deliver again. The box is sealed to the worker. Nothing moves on chain and the review window keeps running.",
+        "security": [{ "cookieAuth": [] }, { "bearerAuth": [] }],
+        "parameters": [{ "$ref": "#/components/parameters/TaskId" }, { "name": "i", "in": "path", "required": true, "schema": { "type": "integer", "minimum": 0, "maximum": 4 } }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["box"], "properties": { "box": { "type": "string", "maxLength": 65536, "description": "`{ v: 1, milestone, note }` sealed to the worker's key." } } } } } },
+        "responses": {
+          "200": { "description": "Recorded; the task is returned.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TaskResponse" } } } },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "$ref": "#/components/responses/Conflict" }
+        }
+      }
+    },
+    "/api/tasks/{id}/check": {
+      "post": {
+        "operationId": "checkDelivery",
+        "tags": ["Tasks"],
+        "summary": "Ask a model to compare a delivery with the acceptance criteria",
+        "description": "Requester only, after a delivery. Sealed boxes cannot be opened by the server, so the caller sends the text itself; it goes to the model provider in `drafter.modelHost` and is neither stored nor logged. The answer is advice and changes nothing.",
+        "security": [{ "cookieAuth": [] }, { "bearerAuth": [] }],
+        "parameters": [{ "$ref": "#/components/parameters/TaskId" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["milestone", "spec", "acceptance", "delivery"], "properties": { "milestone": { "type": "integer", "minimum": 0, "maximum": 4 }, "title": { "type": "string", "maxLength": 300 }, "spec": { "type": "string", "maxLength": 8000 }, "acceptance": { "type": "string", "minLength": 1, "maxLength": 4000 }, "delivery": { "type": "string", "minLength": 1, "maxLength": 40000 } } } } } },
+        "responses": {
+          "200": { "description": "A verdict per criterion.", "content": { "application/json": { "schema": { "type": "object", "required": ["criteria", "summary", "manipulation"], "properties": { "criteria": { "type": "array", "items": { "type": "object", "required": ["criterion", "status", "reason"], "properties": { "criterion": { "type": "string" }, "status": { "type": "string", "enum": ["met", "not_met", "unclear"] }, "reason": { "type": "string" } } } }, "summary": { "type": "string" }, "manipulation": { "type": "boolean" } } } } } },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "$ref": "#/components/responses/Conflict" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "502": { "description": "The model failed or returned an unreadable answer.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
         }
       }
     },
@@ -1478,7 +1577,7 @@
       },
       "WebhookEventType": {
         "type": "string",
-        "enum": ["request.received", "task.approved", "milestone.locked", "milestone.delivered", "milestone.released", "milestone.refunded", "milestone.disputed", "milestone.split", "milestone.review_ending", "milestone.claimable", "milestone.refundable", "milestone.ruling_due", "task.deadline_near"]
+        "enum": ["request.received", "task.approved", "milestone.locked", "milestone.delivered", "milestone.revision_requested", "milestone.released", "milestone.refunded", "milestone.disputed", "milestone.split", "milestone.review_ending", "milestone.claimable", "milestone.refundable", "milestone.ruling_due", "task.deadline_near"]
       },
       "WebhookMilestoneStatus": {
         "type": "object",

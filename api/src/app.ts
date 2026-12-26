@@ -15,7 +15,11 @@ import {
 } from "./disputes.ts";
 import { HttpError, MAX_BODY_BYTES, MAX_EVIDENCE_BODY_BYTES, MAX_SMALL_BODY_BYTES, address, json, readJson } from "./http.ts";
 import { RateLimiter, clientKey, enforce, holderLimits } from "./limits.ts";
-import { createDrafter, draftModel, type DraftModel } from "./drafter.ts";
+import { badgeSvg } from "./badge.ts";
+import { createPaidScan } from "./paid-scan.ts";
+import { createChecker } from "./checker.ts";
+import { chatModel, createDrafter, type ChatModel } from "./drafter.ts";
+import { chainOwner, createScanner, socketAnalyzer, sourcifyLookup, type ScanParts } from "./scanner.ts";
 import { createFeed } from "./feed.ts";
 import { createFinished } from "./finished.ts";
 import { teamParam } from "./team.ts";
@@ -34,6 +38,7 @@ import {
   cancelTask,
   declineRequest,
   deliverMilestone,
+  requestRevision,
   listTasks,
   lockMilestone,
   postTask,
@@ -61,8 +66,10 @@ export interface AppOptions {
   webhookSender?: Sender;
   /** Resolves a webhook host when it is registered (tests inject a fake). */
   webhookResolver?: Resolver;
-  /** Replaces the Task Drafter's model (tests). */
-  draftModel?: DraftModel;
+  /** Replaces the model behind the Task Drafter and the delivery check (tests). */
+  chatModel?: ChatModel;
+  /** Replaces the scanner's Sourcify, chain and analyzer calls (tests). */
+  scanParts?: ScanParts;
 }
 
 export interface App {
@@ -140,8 +147,18 @@ export function createApp(o: AppOptions): App {
   const finished = createFinished(d);
   const reputation = createReputationReads(d);
   const feed = createFeed(d, stats);
-  const drafting = o.draftModel ?? (d.config.drafter ? draftModel(d.config.drafter) : null);
-  const drafter = drafting && createDrafter(d, drafting);
+  const model = o.chatModel ?? (d.config.drafter ? chatModel(d.config.drafter) : null);
+  // Drafts and delivery checks spend the same operator credit, so they share one daily total.
+  const modelTotal = new RateLimiter(d.limits.draftsPerDayTotal, 86_400);
+  const drafter = model && createDrafter(d, model, modelTotal);
+  const checker = model && createChecker(d, model, modelTotal);
+  const scanParts =
+    o.scanParts ??
+    (d.config.scannerSocket
+      ? { lookup: sourcifyLookup(d.config.chainId), analyze: socketAnalyzer(d.config.scannerSocket), owner: chainOwner(d.config.rpcUrl) }
+      : null);
+  const scanner = scanParts && createScanner(d, scanParts);
+  const paidScan = scanner && d.config.x402 ? createPaidScan(d, scanner, d.config.x402) : null;
   const https = d.config.publicUrl.startsWith("https://");
   const headers = securityHeaders(d.config.rpcUrl, https);
   const isReady = o.isReady ?? (() => true);
@@ -218,6 +235,26 @@ export function createApp(o: AppOptions): App {
     if (!drafter) throw new HttpError(404, "drafting is not enabled on this server");
     return json(await drafter(c.me, c.ip, await body(c)));
   });
+  on(
+    "POST",
+    "/api/tasks/:id/check",
+    async (c) => {
+      if (!checker) throw new HttpError(404, "delivery checks are not enabled on this server");
+      return json(await checker(c.me!, c.params[0]!, await body(c)), 200, { "cache-control": "no-store" });
+    },
+    { auth: true, body: "box" },
+  );
+  const scanning = () => {
+    if (!scanner) throw new HttpError(404, "the contract scanner is not enabled on this server");
+    return scanner;
+  };
+  on("POST", "/api/scan", async (c) => json(scanning().start(c.ip, await body(c)), 200, { "cache-control": "no-store" }));
+  on("GET", "/api/scan/:address", (c) => json(scanning().get(c.params[0]!), 200, { "cache-control": "no-store" }));
+  on("GET", "/api/x402/scan/:address", (c) => {
+    if (!paidScan) throw new HttpError(404, "paid scans are not enabled on this server");
+    heavy(c);
+    return paidScan(c.req, c.params[0]!);
+  });
   on("GET", "/api/stats", (c) => json(stats(teamParam(c.url))));
   on("GET", "/api/metrics", () => json(metrics()));
   on("GET", "/api/proof/:id", async (c) => {
@@ -243,6 +280,11 @@ export function createApp(o: AppOptions): App {
   on("GET", "/api/agents/:address", (c) => {
     heavy(c);
     return json(agents.detail(address(c.params[0], "address")));
+  });
+  on("GET", "/api/agents/:address/badge.svg", (c) => {
+    heavy(c);
+    const svg = badgeSvg(agents.detail(address(c.params[0], "address")));
+    return new Response(svg, { headers: { "content-type": "image/svg+xml; charset=utf-8", "cache-control": "public, max-age=300" } });
   });
 
   on("GET", "/api/tasks", async (c) => json(await listTasks(d, c.me, c.url)));
@@ -271,6 +313,12 @@ export function createApp(o: AppOptions): App {
     "POST",
     "/api/tasks/:id/milestones/:i/deliver",
     async (c) => json(await deliverMilestone(d, c.me, c.params[0]!, c.params[1]!, await body(c))),
+    withBox,
+  );
+  on(
+    "POST",
+    "/api/tasks/:id/milestones/:i/revision",
+    async (c) => json(await requestRevision(d, c.me, c.params[0]!, c.params[1]!, await body(c))),
     withBox,
   );
   on(

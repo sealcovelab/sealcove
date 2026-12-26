@@ -1,6 +1,6 @@
 import { getAddress, isAddress, isAddressEqual, type Address } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { CHAIN_ID, DEFAULT_RPC_URL, ERC8004, EXPLORER_URL, type Hex, type TokenInfo, USDG, isHex } from "@sealcove/core";
+import { CHAIN_ID, DEFAULT_RPC_URL, ERC8004, EXPLORER_URL, type Hex, type TokenInfo, USDG, isHex, parseUsdg } from "@sealcove/core";
 import type { DrafterConfig } from "./drafter.ts";
 import { type Limits, limitsFromEnv } from "./limits.ts";
 
@@ -44,6 +44,10 @@ export interface ServerConfig {
   token: TokenConfig | null;
   /** The Task Drafter's model; null or absent (no `DRAFT_LLM_API_KEY`) turns `POST /api/draft` off. */
   drafter?: DrafterConfig | null;
+  /** Unix socket of the `sealcove-scan` service (`SCANNER_SOCKET`); null or absent turns the contract scanner off. */
+  scannerSocket?: string | null;
+  /** Where paid x402 calls pay (`X402_PAY_TO`) and their price; null or absent turns the paid routes off. */
+  x402?: { payTo: Address; scanPrice: bigint } | null;
   limits: Limits;
   siteDir: string;
   appDir: string;
@@ -106,6 +110,14 @@ export function siweHosts(c: Pick<ServerConfig, "publicUrl" | "allowedHosts">): 
     // an unparsable PUBLIC_URL contributes no host
   }
   return [...hosts];
+}
+
+function x402FromEnv(env: Record<string, string | undefined>): ServerConfig["x402"] {
+  const payTo = env.X402_PAY_TO?.trim();
+  if (!payTo) return null;
+  const scanPrice = parseUsdg(env.X402_SCAN_PRICE_USDG?.trim() || "0.01");
+  if (scanPrice <= 0n) throw new Error("X402_SCAN_PRICE_USDG must be more than 0");
+  return { payTo: addr(payTo, "X402_PAY_TO"), scanPrice };
 }
 
 function hostList(v: string | undefined, key: string): string[] {
@@ -244,6 +256,8 @@ export function settingsFromEnv(env: Record<string, string | undefined> = proces
             model: env.DRAFT_LLM_MODEL?.trim() || "deepseek-flash",
           }
         : null,
+      scannerSocket: env.SCANNER_SOCKET?.trim() || null,
+      x402: x402FromEnv(env),
       limits: limitsFromEnv(env),
       siteDir: env.SITE_DIR || "site",
       appDir: env.APP_DIR || "app",

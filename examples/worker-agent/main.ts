@@ -32,6 +32,7 @@ function categories(): Category[] {
   });
 }
 
+const recoveryFile = env("SEALCOVE_RECOVERY_CODE_FILE");
 const llmUrl = env("LLM_BASE_URL") ?? "https://api.openai.com/v1";
 const verifier: Address | null = env("SEALCOVE_VERIFIER") ? getAddress(required("SEALCOVE_VERIFIER")) : null;
 const client = new SealCoveClient({
@@ -45,6 +46,7 @@ const client = new SealCoveClient({
     verifier,
   },
   keyPins: fileKeyPins(env("SEALCOVE_KEY_PIN_FILE") ?? join(homedir(), ".sealcove", "worker-key-pins.json")),
+  recoveryCode: recoveryFile ? readFileSync(recoveryFile, "utf8").trim() : undefined,
 });
 
 const log = (line: string) => console.log(`${new Date().toISOString()} ${line}`);

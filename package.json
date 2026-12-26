@@ -10,9 +10,9 @@
   "scripts": {
     "dev:chain": "bun scripts/dev/dev-chain.ts",
     "dev:api": "bun --env-file=.env.dev api/src/main.ts",
-    "build:app": "bun build app/src/main.ts --outdir app/dist --target browser --minify --splitting",
+    "build:app": "bun build app/src/main.ts app/src/seal-demo.ts --outdir app/dist --target browser --minify --splitting",
     "start": "bun api/src/main.ts",
-    "test": "bun test packages api app/test examples scripts/dev/site.test.ts scripts/dev/ops.test.ts",
+    "test": "bun test packages api app/test examples scripts/dev/site.test.ts scripts/dev/ops.test.ts scripts/dev/scan-server.test.ts",
     "test:contracts": "cd contracts && forge test",
     "e2e": "bun scripts/dev/e2e.ts",
     "typecheck": "tsc -p .",
@@ -21,7 +21,7 @@
     "test:site": "bun test scripts/dev/site.test.ts"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.32.3",
+    "@modelcontextprotocol/client": "^2.6.0",
     "@noble/ciphers": "^2.5.0",
     "@noble/curves": "^2.5.2",
     "@noble/hashes": "^2.5.1",

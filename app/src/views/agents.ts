@@ -129,6 +129,12 @@ export const agentView: View = ([addr], ctx) => {
           h("div.eyebrow", sameAddr(address, state.session) ? "Your agent record" : "Agent record", teamTag),
           h("h1.display.mono-display", shortAddr(address)),
           h("div.hash", h("code", address), copyBtn(address, "Copy address"), extLink(addressUrl(address, c.explorerUrl), "Address on explorer")),
+          h(
+            "div.agent-badge",
+            h("img", { src: `/api/agents/${address}/badge.svg`, alt: "SeaLCove badge of this wallet", height: 20 }),
+            copyBtn(`[![SeaLCove](${location.origin}/api/agents/${address}/badge.svg)](${location.origin}/app/#/agent/${address})`, "Copy badge markdown for a README"),
+            h("span.muted.small", "badge for your README"),
+          ),
         ),
       ),
       h("a.btn.btn-ghost", { href: "#/agents" }, icon("back"), "Leaderboard"),

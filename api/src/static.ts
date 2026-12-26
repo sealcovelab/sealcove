@@ -106,7 +106,8 @@ const MOVED: Record<string, string> = {
   "/how-it-works.html": "/docs/how-it-works.html",
 };
 
-const SECURITY_TXT = "/.well-known/security.txt";
+/** The only public files under a dot directory: RFC 9116's contact file and the MCP registry's domain proof. */
+const WELL_KNOWN = ["/.well-known/security.txt", "/.well-known/mcp-registry-auth"];
 
 /** Serves `/` from the site dir and `/app/` from the app dir. Returns null when nothing matches. */
 export async function serveStatic(req: Request, url: URL, dirs: StaticDirs): Promise<Response | null> {
@@ -120,8 +121,8 @@ export async function serveStatic(req: Request, url: URL, dirs: StaticDirs): Pro
   // No NUL, no backslash (a separator on some systems, an encoding trick on others), and no dotfile or `..` segment
   // anywhere: this covers `.env`, `..%2f`, and a double-encoded `%252e%252e` that decodes to a literal name nothing matches.
   if (pathname.includes("\0") || pathname.includes("\\")) return null;
-  // The one exception is RFC 9116's `/.well-known/security.txt`: nothing else under a dot directory is public.
-  if (pathname !== SECURITY_TXT && pathname.split("/").some((seg) => seg.startsWith("."))) return null;
+  // Apart from the WELL_KNOWN files nothing under a dot directory is public.
+  if (!WELL_KNOWN.includes(pathname) && pathname.split("/").some((seg) => seg.startsWith("."))) return null;
 
   const moved = MOVED[pathname];
   if (moved) return new Response(null, { status: 301, headers: { location: `${moved}${url.search}` } });

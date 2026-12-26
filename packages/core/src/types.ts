@@ -116,10 +116,28 @@ export interface TaskRequest {
   createdAt: number;
 }
 
+/** A requester's request for changes on one delivery. The box is sealed to the worker and null for anyone else. */
+export interface TaskRevision {
+  milestone: number;
+  /** Which delivery it answers: 1 for the first. */
+  delivery: number;
+  hash: Hex;
+  box: string | null;
+  createdAt: number;
+}
+
+/** The plaintext inside a revision box. */
+export interface RevisionNote {
+  v: 1;
+  milestone: number;
+  note: string;
+}
+
 export interface TaskDetail {
   task: PublicTask;
   role: Role;
   boxes: TaskBox[];
+  revisions: TaskRevision[];
   requests: TaskRequest[];
 }
 
@@ -307,6 +325,8 @@ export interface AppConfig {
   token: TokenInfo | null;
   /** The Task Drafter (`POST /api/draft`): who receives the description, and free drafts per address a day. Null or absent: off. */
   drafter?: { modelHost: string; perDay: number; holderPerDay: number } | null;
+  /** True when the server has the contract scanner. */
+  scanner?: boolean;
 }
 
 /** One entry of the weekly vote's ballot. */

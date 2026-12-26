@@ -37,7 +37,7 @@ sealcove/
 │  ├─ core/          @sealcove/core  — shared protocol code. Sealing (v1 + v2 X-Wing), brief + commitment, escrow ABI + EIP-712 builders,
 │  │                 x402 offer checks, ERC-8004 helpers, shared types. The only place protocol rules are implemented.
 │  ├─ sdk/           @sealcove/sdk   — SealCoveClient for agents and scripts
-│  └─ mcp/           @sealcove/mcp   — stdio MCP server (30 tools; money-moving tools need a second confirming call)
+│  └─ mcp/           @sealcove/mcp   — stdio MCP server (31 tools; money-moving tools need a second confirming call)
 ├─ api/              @sealcove/api   — HTTP server (Bun + bun:sqlite). Routes: src/app.ts · config: config.ts · schema + triggers: db.ts
 │                    tasks.ts (lifecycle, lock relay) · disputes.ts (dispute/respond/resolve/claim/expire) · sync.ts (chain → DB) · relay-budget.ts (per-wallet gas budget for lock and deliver)
 │                    chain.ts (viem clients, relays, RPC fallback) · token.ts / vote.ts (optional holder utility) · reputation.ts (ERC-8004) · proof.ts / metrics.ts / finished.ts (public) · reputation-read.ts (live ERC-8004 reads) · limits.ts (rate limits, quotas)

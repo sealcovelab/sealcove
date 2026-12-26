@@ -137,6 +137,8 @@ export interface SealingKeys {
   x25519: { priv: Uint8Array; pub: Hex };
   /** `secretKey` is the 32-byte X-Wing seed, `publicKey` the 1216-byte encapsulation key. */
   pq: { secretKey: Uint8Array; publicKey: Hex };
+  /** With a recovery secret: the signature-only keys, kept so boxes sealed before it was turned on still open. */
+  previous?: SealingKeys;
 }
 
 export interface SealRecipient {
@@ -157,15 +159,47 @@ interface BoxJsonV2 {
 
 const XWING = ml_kem768_x25519;
 
-/** One wallet signature of `sealingMessage(address)` yields both the v1 X25519 key and the v2 X-Wing key. */
-export function deriveSealingKeys(signature: Hex, address: string): SealingKeys {
-  const v1 = deriveSealingKey(signature, address);
-  const seed = hkdf(sha256, fromHex(signature), utf8("sealcove-seal-v2"), utf8(address.toLowerCase()), 32);
-  const pq = XWING.keygen(seed);
+const SECRET_BYTES = 32;
+
+function keysFrom(x25519Key: SealingKey, pqSeed: Uint8Array): SealingKeys {
+  const pq = XWING.keygen(pqSeed);
   return {
-    x25519: { priv: v1.privateKey, pub: v1.publicKey },
+    x25519: { priv: x25519Key.privateKey, pub: x25519Key.publicKey },
     pq: { secretKey: pq.secretKey, publicKey: toHex(pq.publicKey) },
   };
+}
+
+/**
+ * One wallet signature of `sealingMessage(address)` yields both the v1 X25519 key and the v2 X-Wing key.
+ * `secret` (32 random bytes the owner keeps, see `formatRecoveryCode`) is mixed into both, so the signature alone no
+ * longer derives them; the signature-only keys stay reachable as `previous`.
+ */
+export function deriveSealingKeys(signature: Hex, address: string, secret?: Uint8Array): SealingKeys {
+  const who = utf8(address.toLowerCase());
+  const v1 = deriveSealingKey(signature, address);
+  const plain = keysFrom(v1, hkdf(sha256, fromHex(signature), utf8("sealcove-seal-v2"), who, 32));
+  if (!secret) return plain;
+  if (secret.length !== SECRET_BYTES) throw new Error("a recovery secret is 32 bytes");
+  const mixed = concat(fromHex(signature), secret);
+  const own = sealingKeyFromPrivate(hkdf(sha256, mixed, utf8("sealcove-sealing-key:v3"), who, 32));
+  return { ...keysFrom(own, hkdf(sha256, mixed, utf8("sealcove-seal-v3"), who, 32)), previous: plain };
+}
+
+export const newSealingSecret = (): Uint8Array => random(SECRET_BYTES);
+
+/** The secret as its owner writes it down: hex in groups, with a checksum so that a typo is caught, not used. */
+export function formatRecoveryCode(bytes: Uint8Array): string {
+  if (bytes.length !== SECRET_BYTES) throw new Error("a recovery secret is 32 bytes");
+  const hex = toHex(bytes).slice(2) + sha256Hex(bytes).slice(2, 10);
+  return `seal-${hex.match(/.{8}/g)!.join("-")}`;
+}
+
+export function parseRecoveryCode(code: string): Uint8Array {
+  const hex = code.trim().toLowerCase().replace(/^seal/, "").replace(/[\s-]/g, "");
+  if (!/^[0-9a-f]{72}$/.test(hex)) throw new Error("that is not a SeaLCove recovery code");
+  const secret = fromHex(`0x${hex.slice(0, 64)}`);
+  if (sha256Hex(secret).slice(2, 10) !== hex.slice(64)) throw new Error("the recovery code has a typo: its checksum does not match");
+  return secret;
 }
 
 const aadV2 = (to: Hex): Uint8Array => utf8(`${SEAL_PREFIX_V2}${SEAL_ALG_V2}|${to.toLowerCase()}`);
@@ -220,8 +254,12 @@ function boxVersion(box: string): 1 | 2 {
   throw new Error("not a sealcove box");
 }
 
-/** Opens a v1 or v2 box with the matching half of `keys`. */
+/** Opens a v1 or v2 box with the matching half of `keys`, or of `keys.previous` for a box sealed before the secret. */
 export function openBoxAny(box: string, keys: SealingKeys): Uint8Array {
+  if (keys.previous) {
+    const to = boxTo(box).toLowerCase();
+    if (to !== keyId(keys.pq.publicKey) && to !== keyId(keys.x25519.pub)) return openBoxAny(box, keys.previous);
+  }
   if (boxVersion(box) === 1) return openBox(box, sealingKeyFromPrivate(keys.x25519.priv));
   const json = parseBoxV2(box);
   if (json.to.toLowerCase() !== keyId(keys.pq.publicKey)) throw new Error("box is sealed to a different key");

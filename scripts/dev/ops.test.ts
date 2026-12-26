@@ -72,6 +72,7 @@ const TOKEN = "123456:ABC-def_ghi";
 const sent: URLSearchParams[] = [];
 let updates: unknown[] = [];
 let tgDown = false;
+let tgFailures = 0; // number of sends to reject before accepting again
 const tg = Bun.serve({
   port: 0,
   async fetch(req) {
@@ -81,7 +82,10 @@ const tg = Bun.serve({
     if (method === "getMe") return Response.json({ ok: true, result: { username: "sealcove_alert_bot" } });
     if (method === "getUpdates") return Response.json({ ok: true, result: updates });
     if (method === "sendMessage") {
-      if (tgDown) return new Response('{"ok":false}', { status: 502 });
+      if (tgDown || tgFailures > 0) {
+        tgFailures--;
+        return new Response('{"ok":false}', { status: 502 });
+      }
       sent.push(new URLSearchParams(await req.text()));
       return Response.json({ ok: true });
     }
@@ -127,6 +131,14 @@ describe("send_alert", () => {
     expect(sent).toHaveLength(1);
     expect(sent[0]!.get("chat_id")).toBe("-100777");
     expect(sent[0]!.get("text")).toBe("relayer low: 0.0005 ETH & more <b>");
+  });
+  test("a send that fails for a moment is tried again, not lost", async () => {
+    sent.length = 0;
+    tgFailures = 2;
+    const r = await call(telegram, "backup failed");
+    tgFailures = 0;
+    expect(r.rc).toBe("0");
+    expect(sent.map((s) => s.get("text"))).toEqual(["backup failed"]);
   });
   test("reports 2 when no channel is configured, 1 when delivery fails", async () => {
     expect((await call({})).rc).toBe("2");

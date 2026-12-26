@@ -5,6 +5,7 @@ import { h, replace } from "./dom.ts";
 import { icon } from "./icons.ts";
 import { api, expireSession } from "./api.ts";
 import { cfg, isDevRpc, sameAddr, setState, state, subscribe } from "./state.ts";
+import { hasRecoveryCode, recoveryDialog } from "./recovery.ts";
 import { ensureChain, refreshBalance, restoreWallet, sealingKeys, signIn, signOut, startDiscovery } from "./wallet.ts";
 import { actionBtn, confirmDialog, copyBtn, emptyState, errorMessage, errorState, modal, poll, startTicker, toast } from "./ui.ts";
 import { avatar } from "./components.ts";
@@ -25,6 +26,7 @@ import { reputationAgentView, reputationView } from "./views/reputation.ts";
 import { proofView } from "./views/proof.ts";
 import { voteView } from "./views/vote.ts";
 import { webhookView } from "./views/webhook.ts";
+import { scanView } from "./views/scan.ts";
 import { refreshHolder, tokenOn } from "./holder.ts";
 
 const ROUTES: Route[] = [
@@ -41,6 +43,7 @@ const ROUTES: Route[] = [
   { re: /^\/reputation\/(\d{1,78})$/, view: reputationAgentView, nav: "reputation", title: "Agent reputation" },
   { re: /^\/stats$/, view: statsView, nav: "stats", title: "Stats" },
   { re: /^\/arbiter$/, view: arbiterView, nav: "arbiter", title: "Arbiter" },
+  { re: /^\/scan$/, view: scanView, nav: "scan", title: "Contract scan" },
   { re: /^\/vote$/, view: voteView, nav: "vote", title: "Weekly vote" },
   { re: /^\/webhook$/, view: webhookView, nav: "webhook", title: "Webhook" },
   { re: /^\/proof\/([0-9a-fA-F]{16})$/, view: proofView, nav: "", title: "Public proof" },
@@ -92,7 +95,7 @@ export async function boot(): Promise<void> {
         h(
           "a.brand",
           { href: "/", "aria-label": "SeaLCove home" },
-          h("img", { src: "/assets/logo.svg?v=20261224-1349", alt: "", width: 32, height: 32, onerror: (e: Event) => ((e.target as HTMLElement).hidden = true) }),
+          h("img", { src: "/assets/logo.svg?v=20261226-1126", alt: "", width: 32, height: 32, onerror: (e: Event) => ((e.target as HTMLElement).hidden = true) }),
           h("span.wordmark", "SeaLCove"),
         ),
         h("nav.nav", { "aria-label": "Main" },
@@ -314,6 +317,27 @@ function renderWallet(slot: HTMLElement): void {
         sealed && state.sealing
           ? h("div.menu-row", { role: "none", title: "Counterparties can compare this with the key the server shows them for you" }, h("span", icon("key"), "Key fingerprint"), h("code.fp-code", fingerprint(state.sealing.key.x25519.pub)))
           : null,
+        h(
+          "div.menu-row",
+          { role: "none", title: "An extra secret for your sealing key, so the wallet signature alone cannot open your briefs" },
+          h("span", icon("key"), hasRecoveryCode(s) ? "Recovery code on" : "Recovery code off"),
+          item(
+            h(
+              "button.link-btn",
+              {
+                type: "button",
+                onclick: () => {
+                  closeMenu(slot);
+                  recoveryDialog(s, () => {
+                    setState({ sealing: null });
+                    renderWallet(slot);
+                  });
+                },
+              },
+              hasRecoveryCode(s) ? "Manage" : "Set up",
+            ),
+          ),
+        ),
         pins ? h("div.menu-row", { role: "none" }, h("span", icon("shield"), "Escrow pinned"), item(h("button.link-btn", { type: "button", onclick: () => void forgetPins(slot) }, "Clear pin"))) : null,
         countKeyPins() > 0
           ? h("div.menu-row", { role: "none", title: "Keys this browser accepted for counterparties; a different key later is refused" }, h("span", icon("key"), `${countKeyPins()} counterparty key${countKeyPins() === 1 ? "" : "s"} pinned`), item(h("button.link-btn", { type: "button", onclick: () => void forgetKeyPins(slot) }, "Reset pinned keys")))

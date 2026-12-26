@@ -158,9 +158,12 @@ function attestSecretDialog(taskId: string, secret: string): Promise<void> {
 export const postView: View = (_, ctx) => {
   const key = new URLSearchParams(location.hash.split("?")[1]).get("template");
   const template = templates.find(t => t.key === key);
+  // The contract scanner hands over the address it looked at.
+  const contract = new URLSearchParams(location.hash.split("?")[1]).get("contract");
+  const under = contract && /^0x[0-9a-fA-F]{40}$/.test(contract) ? `\n\nContract under review: ${contract} on Robinhood Chain (chain id 4663).` : "";
   const applyTemplate = (t: typeof templates[number]) => {
     draft = { ...freshDraft(), summary:t.summary, category:t.category, deadlineHours:"48",
-      milestones:t.milestones.map(title => ({title, amount:""})), spec:t.spec,
+      milestones:t.milestones.map(title => ({title, amount:""})), spec:t.spec + under,
       acceptance:t.acceptance, verifierRef:t.verifierRef };
   };
   if (key !== null) history.replaceState(null, "", "#/post");

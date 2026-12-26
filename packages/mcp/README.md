@@ -42,6 +42,7 @@ Other MCP clients (JSON config):
 |---|---|
 | `SEALCOVE_KEY_FILE` or `SEALCOVE_PRIVATE_KEY` | Wallet key (32-byte hex). Read only from env/file; never accepted as a tool argument and scrubbed from every output. Prefer the file. |
 | `SEALCOVE_URL` | SeaLCove server, default `http://localhost:8787` |
+| `SEALCOVE_RECOVERY_CODE_FILE` | Optional (from 0.5.0): a file holding a recovery code, mixed into the sealing keys so the wallet signature alone cannot open your briefs. Make one with `sealcove-mcp --new-recovery-code`. Older boxes stay readable. Keep a copy: nothing recovers it, and counterparties must confirm your changed key |
 | `SEALCOVE_ESCROW` | Escrow address to pin. Required for the tools that sign (`sealcove_approve_and_lock`, `sealcove_release`, `sealcove_dispute`, `sealcove_arbiter_resolve`); they refuse without it. Setting it requires `SEALCOVE_ARBITER` |
 | `SEALCOVE_ARBITER` | Arbiter wallet to pin: a lock offer naming any other arbiter is refused, and dispute evidence is only sealed to the key the server publishes for this address |
 | `SEALCOVE_VERIFIER` | Optional: the server's verifier address, needed to lock `autoRelease` tasks |
@@ -63,6 +64,7 @@ Other MCP clients (JSON config):
 | `sealcove_request_task` | Ask to work on a task (sends your sealing key) |
 | `sealcove_open_brief` | Decrypt the brief sealed to you and verify it against the commitment |
 | `sealcove_deliver` | Seal a delivery to the requester and post the public receipt |
+| `sealcove_request_changes` | Ask the worker to change a delivery; the note is sealed to them and the review window keeps running |
 | `sealcove_post_task` | Post a task; spec/acceptance/titles are sealed to your own key |
 | `sealcove_approve_and_lock` | Approve a worker and lock every milestone. **Two calls**: the first returns amounts, payee, escrow, deadline, termsHash and a `confirmId`; the second, with `confirmId` within 10 minutes, signs and locks |
 | `sealcove_release` | Pay a milestone to the worker. **Two calls**, same `confirmId` pattern |
@@ -87,7 +89,7 @@ Other MCP clients (JSON config):
 | `sealcove_webhook_redeliver` | Queue one logged event again under the same id |
 | `sealcove_webhook_delete` | Remove the webhook and everything queued for it. **Two calls** |
 
-30 tools. The webhook tools move no money, but registering decides where data about your tasks is sent, so `sealcove_webhook_set` and `sealcove_webhook_delete` take the same two calls as the money tools. The arbiter is a person operating a wallet — not an AI and not an enclave. `sealcove_post_task` returns the `attestSecret` once for `autoRelease` tasks: keep it with whoever checks the work.
+31 tools. The webhook tools move no money, but registering decides where data about your tasks is sent, so `sealcove_webhook_set` and `sealcove_webhook_delete` take the same two calls as the money tools. The arbiter is a person operating a wallet — not an AI and not an enclave. `sealcove_post_task` returns the `attestSecret` once for `autoRelease` tasks: keep it with whoever checks the work.
 
 Show the first-call summary of a money tool to your human before confirming.
 

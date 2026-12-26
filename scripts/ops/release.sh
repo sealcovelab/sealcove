@@ -39,13 +39,14 @@ fi
 if grep -qE '^(app/|packages/core/|package.json|bun.lock)' <<<"$CHANGED" || [ ! -f "$REL/app/dist/main.js" ]; then
   [ -d "$REL/node_modules" ] || cp -a "$SRC/node_modules" "$REL/node_modules"
   TMP="$(mktemp -d)"
-  (cd "$REL" && bun build app/src/main.ts --outdir "$TMP" --target browser --minify --splitting >/dev/null)
-  [ -s "$TMP/main.js" ] || { echo "app build produced no main.js" >&2; false; }
+  (cd "$REL" && bun build app/src/main.ts app/src/seal-demo.ts --outdir "$TMP" --target browser --minify --splitting >/dev/null)
+  [ -s "$TMP/main.js" ] && [ -s "$TMP/seal-demo.js" ] || { echo "app build produced no main.js or seal-demo.js" >&2; false; }
   rsync -a --delete "$TMP"/ "$REL/app/dist"/; rm -rf "$TMP"
   echo "app rebuilt"
 fi
 # static site files are read from disk per request; only API/core/package changes need a restart
-if grep -qE '^(api/|packages/|package.json|bun.lock|app/src/draft-import\.ts)' <<<"$CHANGED"; then
+# the two app files listed here are imported by the server too
+if grep -qE '^(api/|packages/|package.json|bun.lock|app/src/(draft-import|check-model|scan-model)\.ts)' <<<"$CHANGED"; then
   RESTARTED=1
   systemctl restart sealcove-api
   wait_healthy || { echo "API did not become healthy after restart" >&2; false; }
@@ -54,6 +55,12 @@ fi
 if grep -qE '^(examples/|packages/|package.json|bun.lock)' <<<"$CHANGED" && systemctl is-active -q sealcove-worker; then
   systemctl restart sealcove-worker
   echo "worker agent restarted"
+fi
+# the scanner runs from its own copy (see setup-scanner.sh, which also installs it the first time)
+if grep -qE '^scanner/' <<<"$CHANGED" && [ -d /opt/sealcove-scan ]; then
+  install -m 644 "$REL/scanner/scan_server.py" /opt/sealcove-scan/scan_server.py
+  systemctl restart sealcove-scan
+  echo "scanner updated"
 fi
 rm -rf "$BAK"
 echo "released ${REV:0:7} (was ${PREV:0:7})"

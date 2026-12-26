@@ -1,0 +1,10 @@
+[Unit]
+Description=SeaLCove contract scanner socket (only root, which the API runs as, may connect)
+
+[Socket]
+ListenStream=/run/sealcove-scan.sock
+SocketUser=root
+SocketMode=0600
+
+[Install]
+WantedBy=sockets.target

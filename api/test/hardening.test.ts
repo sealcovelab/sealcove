@@ -36,6 +36,7 @@ describe("static files stay inside their directory", () => {
     writeFileSync(join(site, ".env"), "SECRET=1");
     mkdirSync(join(site, ".well-known"));
     writeFileSync(join(site, ".well-known", "security.txt"), "Contact: https://example.test/report");
+    writeFileSync(join(site, ".well-known", "mcp-registry-auth"), "v=MCPv1; k=ed25519; p=test");
     writeFileSync(join(site, ".well-known", "other"), "not public");
     writeFileSync(join(app, "index.html"), "<div id=app></div>");
     writeFileSync(join(app, "package.json"), '{"name":"app"}');
@@ -98,7 +99,8 @@ describe("static files stay inside their directory", () => {
     expect(await get("/assets/..%2f.env")).toBeNull();
   });
 
-  test("only /.well-known/security.txt is served from a dot directory", async () => {
+  test("from a dot directory only the listed .well-known files are served", async () => {
+    expect((await get("/.well-known/mcp-registry-auth"))!.status).toBe(200);
     const ok = (await get("/.well-known/security.txt"))!;
     expect(ok.status).toBe(200);
     expect(ok.headers.get("content-type")).toContain("text/plain");

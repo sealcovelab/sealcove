@@ -9,6 +9,12 @@ export const LEGACY_PAYMENT_HEADER = "X-PAYMENT";
 export const PAYMENT_REQUIRED_HEADER = "PAYMENT-REQUIRED";
 export const PAYMENT_RESPONSE_HEADER = "PAYMENT-RESPONSE";
 
+/**
+ * The scheme of an escrow lock. It is SeaLCove's own, not x402's `exact`: the payer signs EIP-3009
+ * `ReceiveWithAuthorization` over an agreement, which a generic x402 client cannot produce and must not try to.
+ */
+export const LOCK_SCHEME = "sealcove-escrow";
+
 export interface OfferAgreement {
   id: Hex;
   payer: Address;
@@ -24,25 +30,38 @@ export interface OfferAgreement {
   verifier: Address;
 }
 
-export interface PaymentRequirements {
-  scheme: "exact";
+export interface LockExtra {
+  name: string;
+  version: string;
+  primaryType: "ReceiveWithAuthorization";
+  agreement: OfferAgreement;
+}
+
+/** One entry of `accepts` in an x402 v2 offer. */
+export interface PaymentRequirements<Extra = LockExtra> {
+  scheme: string;
   network: typeof NETWORK;
   amount: string;
   asset: Address;
   payTo: Address;
-  resource: string;
+  maxTimeoutSeconds: number;
+  extra: Extra;
+}
+
+export interface ResourceInfo {
+  url: string;
   description: string;
   mimeType: "application/json";
-  maxTimeoutSeconds: number;
-  extra: { name: string; version: string; primaryType: "ReceiveWithAuthorization"; agreement: OfferAgreement };
 }
 
-export interface PaymentRequired {
+export interface PaymentRequired<Extra = LockExtra> {
   x402Version: typeof X402_VERSION;
   error?: string;
-  accepts: PaymentRequirements[];
+  resource: ResourceInfo;
+  accepts: PaymentRequirements<Extra>[];
 }
 
+/** An EIP-3009 authorization: the message of both `TransferWithAuthorization` and `ReceiveWithAuthorization`. */
 export interface ReceiveAuthorization {
   from: Address;
   to: Address;
@@ -54,9 +73,17 @@ export interface ReceiveAuthorization {
 
 export interface PaymentPayload {
   x402Version: typeof X402_VERSION;
-  scheme: "exact";
-  network: typeof NETWORK;
+  resource?: ResourceInfo;
+  /** The `accepts` entry the client chose to pay. */
+  accepted: PaymentRequirements<unknown>;
   payload: { signature: Hex; authorization: ReceiveAuthorization };
+}
+
+/** A decoded payment header. `scheme` and `network` come from `accepted`, or from the top level of the pre-0.5.0 shape. */
+export interface DecodedPayment {
+  scheme: string;
+  network: string;
+  payload: PaymentPayload["payload"];
 }
 
 export interface PaymentResponse {
@@ -76,19 +103,22 @@ function decodeJson<T>(header: string, what: string): T {
 }
 
 export const encodePaymentHeader = (p: PaymentPayload): string => encodeJson(p);
-export const encodePaymentRequired = (p: PaymentRequired): string => encodeJson(p);
+export const encodePaymentRequired = (p: PaymentRequired<unknown>): string => encodeJson(p);
 export const encodePaymentResponse = (p: PaymentResponse): string => encodeJson(p);
 export const decodePaymentRequired = (h: string): PaymentRequired => decodeJson(h, PAYMENT_REQUIRED_HEADER);
 export const decodePaymentResponse = (h: string): PaymentResponse => decodeJson(h, PAYMENT_RESPONSE_HEADER);
 
 /** Decodes and shape-checks a client payment header. Field values are still untrusted: diff them against your record. */
-export function decodePaymentHeader(header: string): PaymentPayload {
-  const p = decodeJson<PaymentPayload>(header, PAYMENT_HEADER);
+export function decodePaymentHeader(header: string): DecodedPayment {
+  const p = decodeJson<PaymentPayload & { scheme?: unknown; network?: unknown }>(header, PAYMENT_HEADER);
   const a = p?.payload?.authorization;
+  // SDK and MCP 0.4.0 put `scheme` and `network` at the top level instead of under `accepted`.
+  const scheme = p?.accepted?.scheme ?? p?.scheme;
+  const network = p?.accepted?.network ?? p?.network;
   if (
     p?.x402Version !== X402_VERSION ||
-    p.scheme !== "exact" ||
-    p.network !== NETWORK ||
+    typeof scheme !== "string" ||
+    network !== NETWORK ||
     !isHex(p.payload?.signature) ||
     !a ||
     !isHex(a.from, 20) ||
@@ -98,7 +128,22 @@ export function decodePaymentHeader(header: string): PaymentPayload {
   ) {
     throw new Error("payment payload has the wrong shape");
   }
-  return p;
+  return { scheme, network, payload: p.payload };
+}
+
+/** The typed data of a plain x402 `exact` payment on EVM: what any x402 client signs. */
+export function transferAuthorizationTypedData(
+  token: { address: Address; name: string; version: string },
+  chainId: number,
+  auth: ReceiveAuthorization,
+) {
+  const receive = receiveAuthorizationTypedData(token, chainId, auth);
+  return {
+    domain: receive.domain,
+    types: { TransferWithAuthorization: receive.types.ReceiveWithAuthorization },
+    primaryType: "TransferWithAuthorization" as const,
+    message: receive.message,
+  };
 }
 
 export function receiveAuthorizationTypedData(
@@ -167,7 +212,7 @@ export function checkLockOffer(offer: PaymentRequirements, e: LockExpectation): 
   const fail = (field: string, got: unknown, want: unknown): never => {
     throw new Error(`lock offer rejected: ${field} is ${String(got)}, expected ${String(want)}`);
   };
-  if (offer.scheme !== "exact") fail("scheme", offer.scheme, "exact");
+  if (offer.scheme !== LOCK_SCHEME) fail("scheme", offer.scheme, LOCK_SCHEME);
   if (offer.network !== NETWORK) fail("network", offer.network, NETWORK);
   if (!isAddressEqual(offer.asset, e.usdg.address)) fail("asset", offer.asset, e.usdg.address);
   if (!isAddressEqual(offer.payTo, e.escrow)) fail("payTo", offer.payTo, e.escrow);

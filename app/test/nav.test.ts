@@ -8,7 +8,7 @@ describe("navigation model", () => {
     expect(labels(null)).toEqual(["Dashboard"]);
     expect(labels("Requester")).toEqual(["Post a task", "My tasks"]);
     expect(labels("Worker")).toEqual(["Open work", "My work", "Finished tasks"]);
-    expect(labels("Trust")).toEqual(["Agents", "Reputation", "Arbiter", "Stats"]);
+    expect(labels("Trust")).toEqual(["Agents", "Reputation", "Arbiter", "Stats", "Contract scan"]);
     expect(labels("Resources")).toEqual(["Documentation", "Agent tools", "Webhook", "Verify contracts"]);
   });
 
@@ -48,7 +48,7 @@ describe("navigation model", () => {
     expect(NAV_ITEMS.map((i) => i.key)).not.toContain("vote");
     const on = navGroupsFor(true);
     expect(on.map((g) => g.title)).toEqual(NAV_GROUPS.map((g) => g.title));
-    expect(on.find((g) => g.title === "Trust")!.items.map((i) => i.label)).toEqual(["Agents", "Reputation", "Arbiter", "Stats", "Vote"]);
+    expect(on.find((g) => g.title === "Trust")!.items.map((i) => i.label)).toEqual(["Agents", "Reputation", "Arbiter", "Stats", "Contract scan", "Vote"]);
     expect(VOTE_ITEM.href).toBe("#/vote");
     expect(VOTE_ITEM.primary).toBeUndefined();
     expect(navItem("vote")).toBe(VOTE_ITEM);

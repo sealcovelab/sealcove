@@ -1,5 +1,6 @@
 import {
   NETWORK,
+  LOCK_SCHEME,
   PAYMENT_HEADER,
   PAYMENT_REQUIRED_HEADER,
   PAYMENT_RESPONSE_HEADER,
@@ -17,6 +18,7 @@ import {
   normUsdg,
   openBoxAny,
   openBoxAnyText,
+  type RevisionNote,
   parseUsdg,
   receiptHashOf,
   receiveAuthorizationTypedData,
@@ -128,6 +130,22 @@ export async function approve(d: TaskDetail, req: TaskRequest): Promise<void> {
   localStorage.setItem(approvedKey(d.task.id), getAddress(req.worker));
 }
 
+/* ───────────── changes on a delivery ───────────── */
+
+/** Seals a request for changes to the agent's verified key. Off chain: nothing on the escrow moves. */
+export async function requestRevision(d: TaskDetail, index: number, note: string): Promise<void> {
+  const { worker, workerKey, workerKeyPq, workerKeySig } = d.task;
+  if (!worker || !workerKey) throw new Error("This task has no approved agent.");
+  await trustKeys("The agent", worker, workerKey, workerKeyPq, workerKeySig);
+  const plain: RevisionNote = { v: 1, milestone: index, note };
+  await api.revision(d.task.id, index, sealTo(JSON.stringify(plain), { pub: workerKey, pqPub: workerKeyPq ?? undefined }));
+}
+
+export async function openRevision(box: string): Promise<string> {
+  const plain = JSON.parse(openBoxAnyText(box, await sealingKeys())) as RevisionNote;
+  return plain.note;
+}
+
 /* ───────────── x402 lock ───────────── */
 
 export interface PreparedLock {
@@ -135,6 +153,8 @@ export interface PreparedLock {
   title: string;
   amountUsdg: string;
   agreement: OfferAgreement;
+  /** The offer that passed the checks, echoed back with the payment. */
+  offer: PaymentRequirements;
 }
 
 export interface LockPlan {
@@ -166,8 +186,8 @@ async function fetchOffer(taskId: string, i: number): Promise<PaymentRequirement
     const header = res.headers.get(PAYMENT_REQUIRED_HEADER);
     if (header) req = decodePaymentRequired(header);
   }
-  const offer = req?.accepts?.find((a) => a.scheme === "exact");
-  if (!offer) throw new Error("The server's 402 response has no x402 `exact` offer.");
+  const offer = req?.accepts?.find((a) => a.scheme === LOCK_SCHEME);
+  if (!offer) throw new Error(`The server's 402 response has no x402 \`${LOCK_SCHEME}\` offer. Reload the page.`);
   return offer;
 }
 
@@ -208,7 +228,7 @@ export async function prepareLocks(d: TaskDetail, indices: number[]): Promise<Lo
       arbiter: pins.arbiter,
       verifier: pins.verifier,
     });
-    locks.push({ index: i, title: m.title, amountUsdg: normUsdg(m.amountUsdg), agreement });
+    locks.push({ index: i, title: m.title, amountUsdg: normUsdg(m.amountUsdg), agreement, offer });
   }
   return { pins, payer, payee, payeeSource: approved ? "approved-here" : "server", termsHash, reviewWindowHours: brief.reviewWindowHours, autoRelease: brief.autoRelease, windowMin, windowMax, locks };
 }
@@ -228,7 +248,7 @@ export async function signAndLock(taskId: string, plan: LockPlan, lock: Prepared
   };
   const td = receiveAuthorizationTypedData({ address: plan.pins.usdg, name: c.usdg.name, version: c.usdg.version }, plan.pins.chainId, auth);
   const signature = await client.signTypedData({ account: address, ...td });
-  const header = encodePaymentHeader({ x402Version: X402_VERSION, scheme: "exact", network: NETWORK, payload: { signature, authorization: auth } });
+  const header = encodePaymentHeader({ x402Version: X402_VERSION, accepted: lock.offer, payload: { signature, authorization: auth } });
   const res = await api.lock(taskId, lock.index, { [PAYMENT_HEADER]: header });
   if (!res.ok) throw await errorOf(res);
   const pr = res.headers.get(PAYMENT_RESPONSE_HEADER);

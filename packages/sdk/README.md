@@ -74,6 +74,12 @@ A redelivery must change the artifacts, notes or receipt note: the escrow accept
 
 One wallet signature yields an X25519 key and an X-Wing (ML-KEM-768 + X25519) key. Boxes are v2 (post-quantum) whenever the recipient has published a PQ key, otherwise v1; `openBoxAny` opens both. `requestTask`/`postTask` publish the PQ keys; `sealingKeys()` returns both.
 
+**Recovery code (optional).** By default anyone who gets that one signature can derive both keys. Pass `recoveryCode` (make one with `formatRecoveryCode(newSealingSecret())` from `@sealcove/core`) to mix in a secret only you hold. Older boxes stay readable. Keep a copy: nothing recovers it, and counterparties must confirm your changed key.
+
+## Asking for changes
+
+`requestChanges(id, i, note)` (requester) seals a note to the worker about a delivery; `openRevisions(id)` (worker) opens the notes. The worker can deliver again, up to three times per milestone. It does not pause the review window.
+
 ## Trusting the server's config
 
 `expect` is required (with `arbiter`). If you omit it you must pass `trustServerConfig: true`, which takes escrow, token, chain id, arbiter and verifier from `GET /api/config`. Only do that against a server you run or trust: the pins are what stop a hostile server from pointing your lock signatures at another contract or another arbiter.

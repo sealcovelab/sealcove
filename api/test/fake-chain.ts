@@ -12,10 +12,11 @@ import {
   receiveAuthorizationTypedData,
   releaseTypedData,
   resolveTypedData,
+  transferAuthorizationTypedData,
   type GiveFeedbackArgs,
   type Hex,
 } from "@sealcove/core";
-import { ChainCheckError, ChainError, type Agreement, type EscrowChain, type EscrowLog, type EscrowLogRef, type FeedbackLog, type LockParams } from "../src/chain.ts";
+import { ChainCheckError, ChainError, type Agreement, type EscrowChain, type EscrowLog, type EscrowLogRef, type FeedbackLog, type LockParams, type TransferParams } from "../src/chain.ts";
 import type { ServerConfig } from "../src/config.ts";
 
 const CAP = 50_000_000n;
@@ -63,6 +64,28 @@ export class FakeChain implements EscrowChain {
   failTokenReads = 0;
   /** Number of token reads, `decimals` and `balanceOf` (cache tests). */
   tokenReads = 0;
+  /** Plain USDG transfers sent, and the `from:nonce` pairs they used up. */
+  readonly transfers: TransferParams[] = [];
+  private readonly usedNonces = new Set<string>();
+  /** Wallets (lower-case) with no USDG: their transfers are refused. */
+  readonly broke = new Set<string>();
+
+  async checkTransfer(p: TransferParams): Promise<void> {
+    const signed = await verifyTypedData({ address: p.from, signature: p.signature, ...transferAuthorizationTypedData(this.config.usdg, this.config.chainId, p) });
+    const now = BigInt(this.clock());
+    const open = now > BigInt(p.validAfter) && now < BigInt(p.validBefore);
+    if (!signed || !open || this.usedNonces.has(`${p.from}:${p.nonce}`) || this.broke.has(p.from.toLowerCase())) {
+      throw new ChainCheckError("USDG refuses this authorization");
+    }
+  }
+
+  async transfer(p: TransferParams): Promise<Hex> {
+    await this.checkTransfer(p);
+    this.usedNonces.add(`${p.from}:${p.nonce}`);
+    this.transfers.push(p);
+    return randomHex(32);
+  }
+
   /** Number of the latest block. Every transaction that emits an escrow event mines one block; `mineBlocks` mines empty ones. */
   head = 1_000n;
   /** Make the next N `blockNumber` calls fail like an unreachable RPC. */

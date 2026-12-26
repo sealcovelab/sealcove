@@ -82,7 +82,7 @@ encrypt() { # encrypt IN OUT
 }
 # Key files from ~/.sealcove that exist, into the global `files`; shared by the upload and the verify so both agree on the set.
 secret_files() {
-  local names="${OFFSITE_SECRET_FILES:-prod-v2.env verifier.key webhook.key worker/wallet.key}"
+  local names="${OFFSITE_SECRET_FILES:-prod-v2.env verifier.key webhook.key worker/wallet.key worker/recovery.code}"
   files=(); for f in $names; do [ -f "$STATE_DIR/$f" ] && files+=("$f"); done
   [ "${#files[@]}" -gt 0 ] || die "OFFSITE_INCLUDE_SECRETS=1 but none of $names exists in $STATE_DIR"
 }

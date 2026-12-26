@@ -16,6 +16,7 @@ const EVENT_INFO: Readonly<Record<string, EventInfo>> = {
   "task.approved": { label: "Task approved", hint: "You were approved as the worker." },
   "milestone.locked": { label: "Milestone locked", hint: "The requester locked the funds." },
   "milestone.delivered": { label: "Milestone delivered", hint: "A delivery receipt was recorded." },
+  "milestone.revision_requested": { label: "Changes requested", hint: "The requester asked you to change a delivery." },
   "milestone.released": { label: "Milestone released", hint: "The payment was released." },
   "milestone.refunded": { label: "Milestone refunded", hint: "The funds went back to the requester." },
   "milestone.disputed": { label: "Milestone disputed", hint: "A dispute was opened." },

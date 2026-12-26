@@ -108,7 +108,7 @@ fi
 if systemctl is-enabled -q sealcove-worker 2>/dev/null && ! systemctl is-active -q sealcove-worker 2>/dev/null; then
   problems+=("the worker agent is not running (journalctl -u sealcove-worker)")
 fi
-for u in sealcove-api sealcove-backup sealcove-offsite sealcove-xyz-b; do
+for u in sealcove-api sealcove-backup sealcove-offsite sealcove-xyz-b sealcove-scan; do
   [ "$(systemctl is-failed "$u" 2>/dev/null || true)" != "failed" ] || problems+=("systemd unit $u is in failed state")
 done
 

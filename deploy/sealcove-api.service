@@ -39,6 +39,7 @@ UMask=0077
 MemoryMax=1G
 TasksMax=256
 OOMScoreAdjust=-500
+Slice=sealcove.slice
 
 [Install]
 WantedBy=multi-user.target

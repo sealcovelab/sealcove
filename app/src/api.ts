@@ -1,4 +1,6 @@
 import type { AgentRecord, AppConfig, FinishedPage, FinishedResult, Hex, ReputationDetail, ReputationIndex, MilestoneStatus, PublicTask, Stats, TaskDetail, TaskState, TeamFilter, Category, Verifier, VoteStatus, VoteWeek } from "@sealcove/core";
+import type { CheckRequest, CheckResult } from "./check-model.ts";
+import type { ScanState } from "./scan-model.ts";
 
 import { setState, state } from "./state.ts";
 
@@ -253,6 +255,9 @@ export interface Metrics {
 export const api = {
   config: () => json<AppConfig>("GET", "/api/config"),
   draft: (need: string) => json<{ draft: unknown }>("POST", "/api/draft", { need }),
+  check: (taskId: string, body: CheckRequest) => json<CheckResult>("POST", `/api/tasks/${taskId}/check`, body),
+  scan: (address: string) => json<ScanState>("POST", "/api/scan", { address }),
+  scanResult: (address: string) => json<ScanState>("GET", `/api/scan/${address}`),
   nonce: () => json<{ nonce: string }>("GET", "/api/auth/nonce"),
   verify: (message: string, signature: Hex) => json<{ address: Hex }>("POST", "/api/auth/verify", { message, signature }),
   session: () => json<{ address: Hex | null }>("GET", "/api/auth/session"),
@@ -288,6 +293,7 @@ export const api = {
   /** x402 lock: returns the raw response so the caller can read the 402 offer / PAYMENT-RESPONSE header. */
   lock: (id: string, i: number, headers: Record<string, string> = {}) =>
     raw("POST", `/api/tasks/${enc(id)}/milestones/${i}/lock`, {}, headers),
+  revision: (id: string, i: number, box: string) => json<{ task: PublicTask }>("POST", `/api/tasks/${id}/milestones/${i}/revision`, { box }),
   deliver: (id: string, i: number, box: string, receipt: { artifactHash: Hex; verifier: Verifier | null; note: string }, signature: Hex, validBefore: string) =>
     json<unknown>("POST", `/api/tasks/${enc(id)}/milestones/${i}/deliver`, { box, receipt, signature, validBefore }),
   dispute: (id: string, i: number, signature: Hex, validBefore: string, box: string) =>

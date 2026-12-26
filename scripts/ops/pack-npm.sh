@@ -41,6 +41,8 @@ for p in "${PKGS[@]}"; do
   mkdir "$STAGE/$p"
   cp -r "$SRC/packages/$p/src" "$SRC/packages/$p/package.json" "$SRC/packages/$p/tsconfig.build.json" "$SRC/packages/$p/README.md" "$STAGE/$p/"
   cp "$SRC/LICENSE" "$STAGE/$p/LICENSE"
+  # a dependency only one package declares is installed under that package, not at the root
+  [ ! -d "$SRC/packages/$p/node_modules" ] || ln -s "$SRC/packages/$p/node_modules" "$STAGE/$p/node_modules"
   echo "== build @sealcove/$p" >&2
   (cd "$STAGE/$p" && bun run build >&2)
 done

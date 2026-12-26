@@ -229,7 +229,7 @@ async function signLock(payer: PrivateKeyAccount, offer: PaymentRequired["accept
     ...patch,
   };
   const signature = await payer.signTypedData(receiveAuthorizationTypedData(config.usdg, CHAIN_ID, authorization));
-  const payload: PaymentPayload = { x402Version: X402_VERSION, scheme: "exact", network: NETWORK, payload: { signature, authorization } };
+  const payload: PaymentPayload = { x402Version: X402_VERSION, accepted: offer, payload: { signature, authorization } };
   return payload;
 }
 
@@ -265,9 +265,11 @@ async function lockOne(s: Scenario, i: number) {
   const offer: PaymentRequired = (await call("POST", path, { token: s.r.token })).json;
   checkLockOffer(offer.accepts[0]!, lockExpect(s.r, s.w, s.task, i));
   const p = await signLock(s.r.account, offer.accepts[0]!);
-  // The older X-PAYMENT header name stays accepted (odd milestones use it).
-  const header = i % 2 ? LEGACY_PAYMENT_HEADER : PAYMENT_HEADER;
-  const res = await call("POST", path, { token: s.r.token, headers: { [header]: encodePaymentHeader(p) } });
+  // Odd milestones pay the way SDK 0.4.0 does: the `exact`-named offer, scheme and network at the top level, `X-PAYMENT`.
+  const old = offer.accepts.find((a) => a.scheme === "exact")!;
+  const legacy = { x402Version: X402_VERSION, scheme: old.scheme, network: old.network, payload: p.payload };
+  const [header, payment] = i % 2 ? [LEGACY_PAYMENT_HEADER, legacy as unknown as PaymentPayload] : [PAYMENT_HEADER, p];
+  const res = await call("POST", path, { token: s.r.token, headers: { [header]: encodePaymentHeader(payment) } });
   expect(res.status).toBe(200);
   s.task = res.json.task;
   return res;
@@ -622,6 +624,10 @@ describe("lock offer (x402)", () => {
     const required: PaymentRequired = offerRes.json;
     expect(decodePaymentRequired(offerRes.headers.get(PAYMENT_REQUIRED_HEADER)!)).toEqual(required);
     const offer = required.accepts[0]!;
+    // x402 v2 shape: the resource is described once, the lock has its own scheme, and 0.4.0 clients find the same offer as `exact`.
+    expect(required.resource.url).toBe(`${config.publicUrl}${path}`);
+    expect(required.accepts).toEqual([offer, { ...offer, scheme: "exact" }]);
+    expect(offer.scheme).toBe("sealcove-escrow");
     expect(offer.extra.agreement).toMatchObject({ reviewWindow: 36 * 3600, arbiter: config.arbiter, verifier: config.verifier });
     const agreement = checkLockOffer(offer, lockExpect(s.r, s.w, s.task, 0));
     expect(agreement.id).toBe(s.task.milestones[0]!.agreementId!);
@@ -1806,6 +1812,13 @@ describe("public proof and metrics leak nothing sealed", () => {
     expect(rated).toMatchObject({ milestonesSplit: 1, usdgEarned: "1" });
     const unknown = (await call("GET", `/api/agents/0x000000000000000000000000000000000000dEaD`)).json;
     expect(unknown).toMatchObject({ tasksWorked: 0, usdgEarned: "0", milestonesSplit: 0, agentId: null, payouts: [], tasks: [] });
+    // the badge says what the record says, as an image a README can embed
+    const badge = async (who: string) => app.fetch(new Request(`${BASE}/api/agents/${who}/badge.svg`), "198.51.100.50");
+    const paid = await badge(withSplit.address);
+    expect([paid.status, paid.headers.get("content-type")]).toEqual([200, "image/svg+xml; charset=utf-8"]);
+    expect(await paid.text()).toContain(`${rec.milestonesReleased} paid · ${rec.usdgEarned} USDG`);
+    expect(await (await badge("0x000000000000000000000000000000000000dEaD")).text()).toContain("no paid work yet");
+    expect((await badge("nope")).status).toBe(400);
     expect((await call("GET", "/api/agents/nope")).status).toBe(400);
   });
 });
@@ -3060,5 +3073,57 @@ describe("relay budget per wallet (B-4: the relayer pays the gas)", () => {
     db.query("INSERT INTO relay_usage (address, at) VALUES (?, ?), (?, ?)").run(old, now - 3 * 86400, old, now - 3600);
     await app.sweep();
     expect(used(old)).toBe(1);
+  });
+});
+
+describe("asking for changes on a delivery", () => {
+  const ask = (s: Scenario, token: string | undefined, box: unknown, i = 0) => call("POST", `/api/tasks/${s.task.id}/milestones/${i}/revision`, { token, body: { box } });
+  const note = (s: Scenario, text = "add the prices") => sealTo(JSON.stringify({ v: 1, milestone: 0, note: text }), recipient(s.w));
+  const view = async (s: Scenario, token?: string) => (await call("GET", `/api/tasks/${s.task.id}`, { token })).json as TaskDetail;
+
+  test("the requester's note reaches only the worker, sealed, once per delivery, and announces itself", async () => {
+    const s = await scenario({ deadlineHours: 72 });
+    await call("GET", "/api/events", { token: s.w.token }); // starts the worker's feed
+    expect((await ask(s, s.r.token, note(s))).status).toBe(409); // nothing delivered yet
+    expect((await deliver(s, 0, "first")).status).toBe(200);
+
+    expect((await ask(s, undefined, note(s))).status).toBe(401);
+    expect((await ask(s, s.w.token, note(s))).status).toBe(403);
+    expect((await ask(s, (await fresh()).token, note(s))).status).toBe(403);
+    expect((await ask(s, s.r.token, sealTo("x", recipient(s.r)))).status).toBe(400); // sealed to the wrong party
+    expect((await ask(s, s.r.token, "plain text")).status).toBe(400);
+
+    const sealed = note(s);
+    expect((await ask(s, s.r.token, sealed)).status).toBe(200);
+    expect((await ask(s, s.r.token, note(s, "again"))).status).toBe(409);
+    const [asWorker, asRequester, asViewer] = [await view(s, s.w.token), await view(s, s.r.token), await view(s)];
+    expect(asWorker.revisions).toMatchObject([{ milestone: 0, delivery: 1, box: sealed }]);
+    expect(openBoxAnyText(asWorker.revisions[0]!.box!, s.w.keys)).toContain("add the prices");
+    expect(asRequester.revisions).toMatchObject([{ delivery: 1, box: null }]);
+    expect(asViewer.revisions).toEqual([]);
+    await app.notify();
+    const events = (await call("GET", "/api/events", { token: s.w.token })).json.events as { type: string }[];
+    expect(events.filter((e) => e.type === "milestone.revision_requested")).toHaveLength(1);
+
+    // A new delivery can be asked about again, but after the third there is nothing left to redeliver.
+    expect((await deliver(s, 0, "second")).status).toBe(200);
+    expect((await ask(s, s.r.token, note(s, "closer"))).status).toBe(200);
+    expect((await deliver(s, 0, "third")).status).toBe(200);
+    expect((await ask(s, s.r.token, note(s))).status).toBe(409);
+    expect((await view(s, s.w.token)).revisions.map((r) => r.delivery)).toEqual([1, 2]);
+  });
+
+  test("is refused once the review window or the task deadline has passed", async () => {
+    const late = await scenario({ deadlineHours: 72, reviewWindowHours: 1 });
+    expect((await deliver(late, 0)).status).toBe(200);
+    now += 3600;
+    expect((await ask(late, late.r.token, note(late))).status).toBe(409);
+
+    // the review window reaches past the deadline: the worker could read the note but never redeliver
+    const due = await scenario({ deadlineHours: 1, reviewWindowHours: 24 });
+    expect((await deliver(due, 0)).status).toBe(200);
+    now += 3600;
+    const r = await ask(due, due.r.token, note(due));
+    expect([r.status, r.json.error]).toEqual([409, "the task deadline has passed, so the worker cannot deliver again: release or dispute"]);
   });
 });

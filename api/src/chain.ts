@@ -28,6 +28,7 @@ import {
   parseAgentId,
   robinhoodChain,
   splitSignature,
+  type ReceiveAuthorization,
   type GiveFeedbackArgs,
   type Hex,
   type AgreementTuple,
@@ -152,6 +153,13 @@ export interface EscrowChain {
   events(id: Hex): Promise<EscrowLog[] | null>;
   /** Simulate → send → wait → read `agreements(id)` and check it against `p` field by field. */
   lock(p: LockParams): Promise<Hex>;
+  /**
+   * A plain EIP-3009 transfer of USDG that its owner signed (an x402 `exact` payment). `checkTransfer` sends nothing
+   * and throws `ChainCheckError` when USDG would refuse it: bad signature, used nonce, outside its window, or no funds.
+   */
+  checkTransfer(p: TransferParams): Promise<void>;
+  /** Sends that transfer from the relayer and waits for it. */
+  transfer(p: TransferParams): Promise<Hex>;
   /** Every `*WithSig` takes the `validBefore` (unix seconds) the signature was made with: the escrow refuses it afterwards. */
   deliverWithSig(id: Hex, receiptHash: Hex, validBefore: bigint, signature: Hex): Promise<Hex>;
   disputeWithSig(id: Hex, validBefore: bigint, signature: Hex): Promise<Hex>;
@@ -179,6 +187,14 @@ export interface EscrowChain {
    */
   feedbackLogs(agentIds: string[]): Promise<FeedbackLog[]>;
 }
+
+export interface TransferParams extends ReceiveAuthorization {
+  signature: Hex;
+}
+
+const USDG_TRANSFER_ABI = parseAbi([
+  "function transferWithAuthorization(address from,address to,uint256 value,uint256 validAfter,uint256 validBefore,bytes32 nonce,uint8 v,bytes32 r,bytes32 s)",
+]);
 
 /** The chain answered but refused (revert, failed check): maps to 422. */
 export class ChainCheckError extends Error {}
@@ -262,6 +278,8 @@ export interface ViemChainOptions {
   reputationRegistry: Address;
   /** First block to scan for escrow events (deployment block); 0 scans from genesis. */
   fromBlock?: bigint;
+  /** The token `transfer` moves. */
+  usdg: Address;
 }
 
 function wrap(e: unknown, what: string): never {
@@ -357,6 +375,16 @@ export function createViemChain(o: ViemChainOptions): EscrowChain {
   const send = (what: string, functionName: EscrowWrite, args: readonly unknown[]): Promise<Hex> =>
     write(what, { address: escrow, abi: ESCROW_ABI, functionName, args });
 
+  const transferRequest = (p: TransferParams) => {
+    const { v, r, s } = splitSignature(p.signature);
+    return {
+      address: getAddress(o.usdg),
+      abi: USDG_TRANSFER_ABI,
+      functionName: "transferWithAuthorization",
+      args: [p.from, p.to, BigInt(p.value), BigInt(p.validAfter), BigInt(p.validBefore), p.nonce, v, r, s],
+    } as const;
+  };
+
   return {
     relayer: account.address,
     verifier: verifierAccount?.address ?? null,
@@ -382,6 +410,16 @@ export function createViemChain(o: ViemChainOptions): EscrowChain {
       }
     },
     readAgreement,
+    async checkTransfer(p) {
+      try {
+        await pub.simulateContract({ account, ...transferRequest(p) });
+      } catch (e) {
+        // USDG reverts with custom errors this ABI does not name, so any revert is a refusal
+        if (e instanceof BaseError && e.walk((x) => x instanceof ContractFunctionRevertedError)) throw new ChainCheckError("USDG refuses this authorization");
+        wrap(e, "checking the payment");
+      }
+    },
+    transfer: (p) => write("the payment", transferRequest(p)),
     async escrowSettings() {
       try {
         const [arbiter, verifier] = await Promise.all([

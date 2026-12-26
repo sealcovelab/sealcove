@@ -279,8 +279,7 @@ function buildOffer(autoRelease: boolean) {
   const params = { ...lockParams, verifier: (autoRelease ? verifier.address : ZERO_ADDRESS) as Address };
   const id = agreementIdOf(escrow, CHAIN, params);
   const offer: PaymentRequirements = {
-    scheme: "exact", network: "eip155:4663", amount: "5000000", asset: USDG.address, payTo: escrow, resource: "/x",
-    description: "", mimeType: "application/json", maxTimeoutSeconds: 600,
+    scheme: "sealcove-escrow", network: "eip155:4663", amount: "5000000", asset: USDG.address, payTo: escrow, maxTimeoutSeconds: 600,
     extra: {
       name: USDG.name, version: USDG.version, primaryType: "ReceiveWithAuthorization",
       agreement: { id, payer: params.payer, payee: params.payee, amount: "5000000", deadline, termsHash, salt, reviewWindow: params.reviewWindow, arbiter: params.arbiter, verifier: params.verifier },
@@ -359,7 +358,8 @@ test("payment payload round trip still recovers the lock signer", async () => {
   const auth = { from: requester.address, to: escrow, value: "5000000", validAfter: "0", validBefore: "1900000600", nonce: id };
   const td = receiveAuthorizationTypedData(USDG, CHAIN, auth);
   const signature = await requester.signTypedData(td);
-  const decoded = decodePaymentHeader(encodePaymentHeader({ x402Version: 2, scheme: "exact", network: "eip155:4663", payload: { signature, authorization: auth } }));
+  const decoded = decodePaymentHeader(encodePaymentHeader({ x402Version: 2, accepted: offer, payload: { signature, authorization: auth } }));
+  expect([decoded.scheme, decoded.network]).toEqual(["sealcove-escrow", "eip155:4663"]);
   expect(await recoverTypedDataAddress({ ...receiveAuthorizationTypedData(USDG, CHAIN, decoded.payload.authorization), signature })).toBe(requester.address);
 }, 30_000);
 

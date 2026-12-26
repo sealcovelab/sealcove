@@ -91,7 +91,7 @@ describe("worker agent", () => {
           return JSON.stringify({ accept: !user.includes("Run my benchmark"), pitch: "I would compare them." });
         }
         drafted.push(user);
-        return "# Report\nDONE";
+        return drafted.length === 1 ? "# Report\nDONE" : "# Report\nDONE, with prices";
       },
       categories: ["research"],
       minUsdg: "0.5",
@@ -124,6 +124,17 @@ describe("worker agent", () => {
 
     await worker.tick(); // inside the review window: nothing to claim
     expect((await requester.getTask(task.id)).task.milestones[0]!.status).toBe("delivered");
+
+    // Asked for changes, it delivers again from its last answer and the request; asked once, it revises once.
+    await requester.requestChanges(task.id, 0, "Add the prices.");
+    expect((await agentClient.openRevisions(task.id))[0]).toMatchObject({ milestone: 0, delivery: 1, note: "Add the prices.", current: true });
+    await worker.tick();
+    await worker.tick();
+    expect(drafted).toHaveLength(2);
+    expect(drafted[1]).toContain("Your previous delivery:\n# Report\nDONE");
+    expect(drafted[1]).toContain("The requester asked for these changes:\nAdd the prices.");
+    expect((await requester.getTask(task.id)).task.milestones[0]!.deliveries).toBe(2);
+    expect((await agentClient.openRevisions(task.id))[0]!.current).toBe(false);
     skew += 3601;
     await worker.tick();
     const paid = (await requester.getTask(task.id)).task.milestones[0]!;

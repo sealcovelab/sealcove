@@ -12,6 +12,7 @@ export type {
   RequestTaskOptions,
   LockResult,
   OpenedDelivery,
+  OpenedRevision,
   DisputeEvidence,
   OpenedEvidence,
   ArbiterCase,

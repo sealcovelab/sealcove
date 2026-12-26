@@ -5,6 +5,7 @@ import { parseSiweMessage } from "viem/siwe";
 import {
   CHAIN_ID,
   NETWORK,
+  LOCK_SCHEME,
   PAYMENT_HEADER,
   USDG,
   X402_VERSION,
@@ -232,9 +233,10 @@ function fakeServer(o: FakeOptions = {}) {
         const reviewWindow = o.tamper?.reviewWindow ?? t.reviewWindowHours * 3600;
         const pr: PaymentRequired = {
           x402Version: X402_VERSION, error: "payment required",
+          resource: { url: p, description: "lock", mimeType: "application/json" },
           accepts: [{
-            scheme: "exact", network: NETWORK, amount: parseUsdg(ms.amountUsdg).toString(), asset: USDG.address, payTo: ESCROW,
-            resource: p, description: "lock", mimeType: "application/json", maxTimeoutSeconds: 600,
+            scheme: LOCK_SCHEME, network: NETWORK, amount: parseUsdg(ms.amountUsdg).toString(), asset: USDG.address, payTo: ESCROW,
+            maxTimeoutSeconds: 600,
             extra: { name: USDG.name, version: USDG.version, primaryType: "ReceiveWithAuthorization",
               agreement: {
                 id: idOf(ms, payee, arbiter, reviewWindow), payer: t.requester, payee, amount: parseUsdg(ms.amountUsdg).toString(),

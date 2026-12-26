@@ -12,6 +12,7 @@ import {
 } from "@sealcove/core";
 import { h } from "./dom.ts";
 import { api } from "./api.ts";
+import { hasRecoveryCode, recoverySecret } from "./recovery.ts";
 import { cfg, sameAddr, setState, state } from "./state.ts";
 import { modal, signatureStep, toast, UserCancelled } from "./ui.ts";
 import { shortAddr } from "./format.ts";
@@ -281,7 +282,9 @@ export async function sealingKeys(): Promise<SealingKeys> {
         "ul.bullets",
         h("li", "Free — no transaction, no gas."),
         h("li", "The key stays in memory only and is forgotten when you close or reload the tab or sign out. It is never sent to the server."),
-        h("li", "Use the same wallet and signing method. Both keys come from this one secp256k1 signature, so it is not quantum-safe end to end. A wallet that signs differently next time (some contract wallets) derives different keys: old files then cannot be reopened and there is no recovery. Never share this signature."),
+        hasRecoveryCode(session)
+          ? h("li", "Your recovery code is on in this browser: the keys need both this signature and the code. Use the same wallet and signing method, and keep the code.")
+          : h("li", "Use the same wallet and signing method. Both keys come from this one secp256k1 signature, so it is not quantum-safe end to end (a recovery code in the account menu changes that). A wallet that signs differently next time (some contract wallets) derives different keys: old files then cannot be reopened and there is no recovery. Never share this signature."),
       ),
     ],
     details: h("pre.sig-preview", msg),
@@ -289,7 +292,7 @@ export async function sealingKeys(): Promise<SealingKeys> {
     run: async () => {
       const { client, address } = await signer();
       const sig = await client.signMessage({ account: address, message: msg });
-      const key = deriveSealingKeys(sig, address);
+      const key = deriveSealingKeys(sig, address, recoverySecret(address));
       // A second free signature proves to counterparties that these public keys are yours, so a middleman (even the server)
       // cannot swap them. A wallet that refuses typed data still gets its keys; they are then published unsigned.
       let binding: Hex | null = null;

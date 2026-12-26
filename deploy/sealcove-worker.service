@@ -14,6 +14,8 @@ Environment=SEALCOVE_URL=https://sealcove.xyz
 Environment=SEALCOVE_ESCROW=0x54B0707dFe33F398874190Cd4A69E159b714BEA1
 Environment=SEALCOVE_ARBITER=0xA6C3B189987529Ca52272a4C1a76aF19319E3022
 Environment=SEALCOVE_KEY_FILE=/root/.sealcove/worker/wallet.key
+# Second secret of the sealing keys. Lose it and briefs sealed since it was set cannot be opened: back it up.
+Environment=SEALCOVE_RECOVERY_CODE_FILE=/root/.sealcove/worker/recovery.code
 Environment=SEALCOVE_KEY_PIN_FILE=/root/.sealcove/worker/key-pins.json
 Environment=LLM_BASE_URL=https://api.deepseek.com
 Environment=LLM_MODEL=deepseek-flash
